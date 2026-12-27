@@ -41,6 +41,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | [opcoes_de_cambio.md](conceitos/opcoes_de_cambio.md) | Call, put, collar, spread e digital: montagem, por que `N(d2)` erra com smile e quanto a vol dos juros pesa na opção longa |
 | [barreiras.md](conceitos/barreiras.md) | Knock-in e knock-out: reflexão, ponte browniana na grade mensal, probabilidade no lugar do toque e vanna-volga |
 | [lookback.md](conceitos/lookback.md) | Opção sobre o máximo ou o mínimo: sorteio exato dentro do mês, por que a vol dos juros não entra e smile nível a nível |
+| [americana.md](conceitos/americana.md) | Exercício em qualquer dia: fórmula em vez de regressão, a fronteira de exercício e por que ela não pode ser congelada nos bumps |
 | [swaps_e_curvas_reais.md](arquitetura/swaps_e_curvas_reais.md) | Swaps longos com cronograma, curvas de DI, DAP, cupom e SOFR da B3 e casos de teste |
 | [asiaticas.md](conceitos/asiaticas.md) | NDF e opção sobre a média, com strike fixo ou flutuante: por que não precisam de AMC nem de grade diária, Levy e média em andamento |
 | [extinguisher.md](conceitos/extinguisher.md) | swap que acaba com o default do cliente ou de um terceiro: preço, CVA, colateral e choque comum |

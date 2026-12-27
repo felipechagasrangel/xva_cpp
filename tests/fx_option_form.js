@@ -44,6 +44,11 @@ async function start() {
   await f.set("Câmbio observado", "daily");
   r = await f.send(), sent.lookback = r.body, t = r.body?.trades[0] || {};
   check(t.product === "lookback_put_usd_float" && t.level === null && t.monitoring === "daily" && !("barrier" in t), "tela envia: lookback de strike flutuante, no fixing diário");
+  await f.set("Produto", "american_put_usd");
+  check(f.labels().includes("Strike") && !f.labels().some(l => /^(Barreira|Câmbio observado|Strike (maior|menor))/.test(l)), "tela: a americana só pede o strike");
+  await f.set("Strike", "6,1");
+  r = await f.send(), sent.american = r.body, t = r.body?.trades[0] || {};
+  check(t.product === "american_put_usd" && t.level === 6.1 && !("monitoring" in t) && !("barrier" in t), "tela envia: put americana com o strike");
   const js = x => vm.runInContext(x, ctx);
   check(js(`sideName("collar_usd",1)`) === "compra a call, vende a put" && js(`prod("collar_usd","MXNBRL")`) === "Collar MXN" && js(`tradeRows({trades:[{product:"collar_usd"}]},[{product:"Collar USD",side:1,notional:1e6,maturity:1,level:5.5,level2:6.25}])[0][4]`) === "5,5000 e 6,2500", "texto: lado do collar, moeda e os dois strikes");
   check(js(`touchChance({survival:.38})`) === "62%" && js(`tradeRows({trades:[{product:"call_out_usd"}]},[{product:"Call knock-out USD",side:1,notional:1e6,maturity:1,level:6.4,barrier:5.1,monitoring:"daily"}])[0][4]`) === "6,4000, barreira 5,1000 (fixing diário)", "texto: chance de tocar em %, barreira e observação");

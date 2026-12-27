@@ -62,7 +62,7 @@ Swaps longos, com vários pagamentos e amortização, são montados perna a pern
 
 Em **Cap e floor de juros**, o indexador é o CDI (e a tela pergunta de quanto em quanto tempo paga), a SOFR diária ou a Term SOFR. O strike é em % ao ano ([a conta e os limites](../conceitos/cap_floor.md)).
 
-Em **Opção de câmbio** há call, put, collar, call e put spread e digital. O collar com um strike vazio sai de custo zero; na digital, o valor pedido é o que se paga ([a conta e os limites](../conceitos/opcoes_de_cambio.md)). Há também knock-in, knock-out e lookback; o trader vê o preço com e sem o ajuste do smile ([barreiras.md](../conceitos/barreiras.md), [lookback.md](../conceitos/lookback.md)).
+Em **Opção de câmbio** há call, put, collar, call e put spread e digital. O collar com um strike vazio sai de custo zero; na digital, o valor pedido é o que se paga ([a conta e os limites](../conceitos/opcoes_de_cambio.md)). Há também americana ([americana.md](../conceitos/americana.md)), knock-in, knock-out e lookback; o trader vê o preço com e sem o ajuste do smile ([barreiras.md](../conceitos/barreiras.md), [lookback.md](../conceitos/lookback.md)).
 
 Taxa ou strike vazios: o motor acha o nível que zera o MtM (opções: à vista; cap e floor: o strike em que os dois valem o mesmo).
 

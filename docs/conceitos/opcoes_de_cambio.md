@@ -90,7 +90,7 @@ O CVA muda menos porque os **cenários** já tinham juros aleatórios: perto do 
 - **Médias:** as asiáticas, o strike em US$ e o quanto usam a mesma vol dos juros ([asiaticas §4](asiaticas.md#a-vol-dos-juros)).
 - **Smile nos cenários:** eles são sorteados com a vol no dinheiro ([smile §4](smile.md#4-o-que-fica-de-fora-os-cenários)). Na digital, isso pesa mais que nas outras.
 - **Digital perto do strike e do fixing:** o delta fica enorme. É do produto, não do método.
-- **Barreira:** [barreiras.md](barreiras.md). **Lookback:** [lookback.md](lookback.md). **Americana, bermudana e TARF:** tasks 12 e 13.
+- **Barreira:** [barreiras.md](barreiras.md). **Lookback:** [lookback.md](lookback.md). **Americana:** [americana.md](americana.md). **Bermudana e TARF:** tasks 12 e 13.
 
 ## 5. Usar
 

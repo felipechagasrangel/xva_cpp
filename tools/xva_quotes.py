@@ -38,7 +38,8 @@ PRODUCTS = ("pre_cdi", "real_cdi", "usd_cdi", "sofr_cdi", "ndf_usd", "call_eq", 
             "ndf_usd_asian_float", "call_usd_asian_float", "put_usd_asian_float", "cap_cdi", "floor_cdi", "cap_sofr", "floor_sofr",
             "call_usd", "put_usd", "collar_usd", "call_spread_usd", "put_spread_usd", "digital_call_usd", "digital_put_usd",
             "call_out_usd", "put_out_usd", "call_in_usd", "put_in_usd",
-            "lookback_call_usd", "lookback_put_usd", "lookback_call_usd_float", "lookback_put_usd_float")
+            "lookback_call_usd", "lookback_put_usd", "lookback_call_usd_float", "lookback_put_usd_float",
+            "american_call_usd", "american_put_usd")
 BARRIERS = ("call_out_usd", "put_out_usd", "call_in_usd", "put_in_usd")
 TWO_STRIKES = ("collar_usd", "call_spread_usd", "put_spread_usd")  # level < level2. Collar: level e o da put
 PAYMENTS = ("1M", "3M", "6M", "12M", "end")  # cap e floor de CDI: de quanto em quanto tempo paga; end: so no vencimento

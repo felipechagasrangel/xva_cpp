@@ -16,38 +16,42 @@
 
 namespace qf::xa::gmc::barrier {
 
-// Valor e derivadas em (ln S, ln F, ln H, v)
-struct Dual {
+// Valor e derivadas em N entradas. Barreira e lookback: (ln S, ln F, ln H, v)
+template <std::size_t N>
+struct DualN {
     double v = 0.0;
-    std::array<double, 4> d{};
-    Dual() = default;
-    Dual(double x) : v(x) {}
-    static Dual input(double x, int k) {
-        Dual o(x);
-        o.d[static_cast<std::size_t>(k)] = 1.0;
+    std::array<double, N> d{};
+    DualN() = default;
+    DualN(double x) : v(x) {}
+    static DualN input(double x, std::size_t k) {
+        DualN o(x);
+        o.d[k] = 1.0;
         return o;
     }
 };
-inline Dual chain(double v, const Dual& a, double da) {
-    Dual o(v);
-    for (std::size_t k = 0; k < 4; ++k) o.d[k] = da * a.d[k];
+using Dual = DualN<4>;
+template <std::size_t N>
+DualN<N> chain(double v, const DualN<N>& a, double da) {
+    DualN<N> o(v);
+    for (std::size_t k = 0; k < N; ++k) o.d[k] = da * a.d[k];
     return o;
 }
-inline Dual chain(double v, const Dual& a, double da, const Dual& b, double db) {
-    Dual o(v);
-    for (std::size_t k = 0; k < 4; ++k) o.d[k] = da * a.d[k] + db * b.d[k];
+template <std::size_t N>
+DualN<N> chain(double v, const DualN<N>& a, double da, const DualN<N>& b, double db) {
+    DualN<N> o(v);
+    for (std::size_t k = 0; k < N; ++k) o.d[k] = da * a.d[k] + db * b.d[k];
     return o;
 }
-inline Dual operator+(const Dual& a, const Dual& b) { return chain(a.v + b.v, a, 1.0, b, 1.0); }
-inline Dual operator-(const Dual& a, const Dual& b) { return chain(a.v - b.v, a, 1.0, b, -1.0); }
-inline Dual operator*(const Dual& a, const Dual& b) { return chain(a.v * b.v, a, b.v, b, a.v); }
-inline Dual operator/(const Dual& a, const Dual& b) { return chain(a.v / b.v, a, 1.0 / b.v, b, -a.v / (b.v * b.v)); }
-inline Dual exp(const Dual& a) { const double e = std::exp(a.v); return chain(e, a, e); }
-inline Dual sqrt(const Dual& a) { const double s = std::sqrt(a.v); return chain(s, a, 0.5 / s); }
-inline Dual normal_cdf(const Dual& a) { return chain(aad::normal_cdf(a.v), a, 0.3989422804014327 * std::exp(-0.5 * a.v * a.v)); }
+template <std::size_t N> DualN<N> operator+(const DualN<N>& a, const DualN<N>& b) { return chain(a.v + b.v, a, 1.0, b, 1.0); }
+template <std::size_t N> DualN<N> operator-(const DualN<N>& a, const DualN<N>& b) { return chain(a.v - b.v, a, 1.0, b, -1.0); }
+template <std::size_t N> DualN<N> operator*(const DualN<N>& a, const DualN<N>& b) { return chain(a.v * b.v, a, b.v, b, a.v); }
+template <std::size_t N> DualN<N> operator/(const DualN<N>& a, const DualN<N>& b) { return chain(a.v / b.v, a, 1.0 / b.v, b, -a.v / (b.v * b.v)); }
+template <std::size_t N> DualN<N> exp(const DualN<N>& a) { const double e = std::exp(a.v); return chain(e, a, e); }
+template <std::size_t N> DualN<N> sqrt(const DualN<N>& a) { const double s = std::sqrt(a.v); return chain(s, a, 0.5 / s); }
+template <std::size_t N> DualN<N> normal_cdf(const DualN<N>& a) { return chain(aad::normal_cdf(a.v), a, 0.3989422804014327 * std::exp(-0.5 * a.v * a.v)); }
 inline double num(double x) { return x; }
 inline double num(const aad::Number& x) { return x.value(); }
-inline double num(const Dual& x) { return x.v; }
+template <std::size_t N> double num(const DualN<N>& x) { return x.v; }
 
 // Distância de Broadie-Glasserman-Kou: com fixing diário, a barreira contínua equivalente fica mais longe
 //     ln H' = ln H +- 0,5826 sigma sqrt(1/252)

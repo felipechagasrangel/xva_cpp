@@ -147,6 +147,13 @@ xva_apply_flags(tests_barrier)
 add_test(NAME barrier COMMAND tests_barrier)
 set_tests_properties(barrier PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# Americana de cambio (docs/conceitos/americana.md)
+add_executable(tests_american tests/test_american.cpp)
+target_link_libraries(tests_american PRIVATE aadmc)
+xva_apply_flags(tests_american)
+add_test(NAME american COMMAND tests_american)
+set_tests_properties(american PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 # Lookback de cambio (docs/conceitos/lookback.md)
 add_executable(tests_lookback tests/test_lookback.cpp)
 target_link_libraries(tests_lookback PRIVATE aadmc)

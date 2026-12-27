@@ -86,6 +86,7 @@
 #include "aad/gradient.hpp"
 #include "aad/number.hpp"
 #include "qf/rng.hpp"
+#include "qf/xasset/american_formula.hpp"
 #include "qf/xasset/barrier_formula.hpp"
 #include "qf/xasset/linalg.hpp"
 #include "qf/xasset/lookback_formula.hpp"
@@ -395,6 +396,7 @@ struct GenericFlow {
     std::optional<double> per_fixing;    // X, se o último fixing já passou e o pagamento não
     std::optional<Barrier> barrier;      // só na opção europeia sobre um ativo
     std::optional<Lookback> lookback;    // idem
+    bool american = false;               // idem: exercício em qualquer dia até o fixing. Depois de exercida, tire o trade da carteira
     double vol_scale = 1.0;              // opção: vol do strike / vol no dinheiro. O motor preenche, se o mercado tem smile
 };
 
@@ -867,6 +869,7 @@ public:
         compile_dates_and_groups();
         compile_factors();
         compile_trades();
+        compile_exercise();
         compile_weights();
         compile_seconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     }
@@ -888,6 +891,20 @@ public:
         c.survival_weighting = cfg_.survival_weighting;
         c.scope = cfg_.funding;
         return c;
+    }
+    // Fronteira de exercício das americanas, por nó, no câmbio. Uma linha por fluxo, na ordem da carteira. A put se exerce abaixo
+    // dela, a call, acima. Longe de tudo (1e300 ou 0): não vale exercer
+    std::vector<std::vector<double>> exercise_boundaries() const {
+        std::vector<std::vector<double>> out;
+        for (std::size_t b = 0; b < barriers_.size(); ++b) {
+            if (!barriers_[b].american) continue;
+            out.emplace_back();
+            for (std::size_t i = 0; i <= barriers_[b].end; ++i) {
+                const double e = edge_[b * nodes_.size() + i];
+                out.back().push_back(e > 500.0 ? 1e300 : e < -500.0 ? 0.0 : std::exp(e));
+            }
+        }
+        return out;
     }
     double compile_seconds() const { return compile_seconds_; }
     std::size_t n_nodes() const { return nodes_.size(); }
@@ -1042,6 +1059,7 @@ public:
 
         // Cada lote tem o seu acumulador, e os lotes são somados EM ORDEM: o resultado é
         // bit a bit o mesmo com qualquer número de threads.
+        const std::vector<double> edges = st && !edge_.empty() ? exercise_edges(s0) : edge_;
         Acc total(*this, mode);
         std::map<std::size_t, std::unique_ptr<Acc>> pending;
         std::size_t next_merge = 0;
@@ -1057,7 +1075,7 @@ public:
                 if (mode == SensMode::FullTape)
                     tape = std::make_unique<TapeRunner>(*this, s0);
                 else
-                    w = std::make_unique<Work<double>>(*this);
+                    w = std::make_unique<Work<double>>(*this), w->edge = edges;
                 std::unique_ptr<PathAdjoint> pa;
                 if (mode == SensMode::Hybrid) pa = std::make_unique<PathAdjoint>(*this);
                 for (std::size_t b; (b = next++) < n_blocks;) {
@@ -1210,6 +1228,9 @@ private:
         std::uint32_t x = 0, end = 0;
         double lnH = 0.0;
         bool up = false, in = false, daily = false;
+        bool american = false;        // a barreira é a fronteira de exercício, uma por nó: Work::edge. Vivo = ainda não exercida
+        double K = 0.0;
+        std::uint32_t flow = kNone;
         double side() const { return up ? 1.0 : -1.0; }
     };
     struct LookbackState {            // ln do extremo até cada nó é Work::peak
@@ -1338,7 +1359,7 @@ private:
               spread(e.mkt_.curves.size()), cum(e.Mact_ + 1), lnS(e.mkt_.scalars.size()), lnB(e.nodes_.size()),
               S(e.mkt_.scalars.size() * e.nodes_.size()), df(e.slots_.size()), ring(e.ring_ * e.trades_.size()),
               held(e.groups_.size()), first(e.trades_.size()), lnBp(e.proj_.size() * e.nodes_.size()), lnR(e.floats_.size()),
-              alive(e.barriers_.size() * e.nodes_.size(), T(1.0)), peak(e.lookbacks_.size() * e.nodes_.size()),
+              edge(e.edge_.begin(), e.edge_.end()), alive(e.barriers_.size() * e.nodes_.size(), T(1.0)), peak(e.lookbacks_.size() * e.nodes_.size()),
               peak_at(e.lookbacks_.size() * e.nodes_.size(), kNone), lnU(e.lookbacks_.empty() ? 0 : 2 * e.mkt_.scalars.size() * (e.nodes_.size() - 1)) {}
         std::vector<double> z, W, inc;        // z: [fator][passo]
         std::vector<std::vector<T>> f;        // só curvas-base ativas
@@ -1359,6 +1380,7 @@ private:
         std::vector<T> lnBp;                  // [proj_][nó]: conta que capitaliza a curva de projeção
         std::vector<T> avg;                   // termos da média que ainda não fixaram (peso x forward)
         std::vector<T> lnR;                   // por FloatFlow Term: ln R, gravado no nó do fixing
+        std::vector<T> edge;                  // [barreira][nó]: ln da fronteira de exercício das americanas
         std::vector<T> alive;                 // [barreira][nó]: probabilidade de não ter tocado até o nó, dado o caminho nos nós
         std::vector<T> peak;                  // [lookback][nó]: ln do máximo (ou mínimo) até o nó
         std::vector<std::uint32_t> peak_at;   // idem: nó em que termina o passo do extremo. 0: o câmbio de hoje; kNone: o já observado
@@ -1429,6 +1451,7 @@ private:
             if (m == SensMode::Hybrid) {
                 G.assign(e.mkt_.curves.size() * e.nodes_.size(), Vec{});
                 X.assign(e.mkt_.scalars.size(), Vec{});
+                edge.assign(e.edge_.size(), Vec{});
                 if (e.cfg_.vega) {
                     vol.assign(e.n_vol_, Vec{});
                     mu.assign(e.n_mu_, Vec{});
@@ -1439,6 +1462,7 @@ private:
         }
         std::vector<double> epe, ene, rec, post, epeF, eneF;
         std::vector<Vec> G, X;   // híbrido: adjuntos de G_c(nó) e de ln S0
+        std::vector<Vec> edge;   // idem, da fronteira de exercício
         std::vector<Vec> tape;   // fita: adjuntos dos nós antes da marca
         std::vector<Vec> vol, mu, sig, conv;  // vega: s[c][k][d], mu[c][faixa][d], vol do ativo por faixa, K por fluxo e nó
         Vec m1{}, m2{};
@@ -1453,7 +1477,7 @@ private:
             };
             sum(epe, o.epe), sum(ene, o.ene), sum(rec, o.rec), sum(post, o.post);
             sum(epeF, o.epeF), sum(eneF, o.eneF);
-            sumv(G, o.G), sumv(X, o.X), sumv(tape, o.tape);
+            sumv(G, o.G), sumv(X, o.X), sumv(edge, o.edge), sumv(tape, o.tape);
             sumv(vol, o.vol), sumv(mu, o.mu), sumv(sig, o.sig), sumv(conv, o.conv);
             for (std::size_t m = 0; m < kMeasures; ++m) m1[m] += o.m1[m], m2[m] += o.m2[m];
         }
@@ -3288,6 +3312,8 @@ private:
                         }
                         const double tf = f.t_fix.value_or(f.t_pay);
                         std::optional<Barrier> bar = f.barrier;
+                        if (f.american && (bar || f.lookback || !f.option || f.scalar.empty() || c != num || !mkt_.scalars[mkt_.scalar(f.scalar)].drift.rate_differential || mkt_.curve(mkt_.scalars[mkt_.scalar(f.scalar)].drift.dom) != num))
+                            throw std::invalid_argument("Trade " + t.id + ": americana so em opcao simples de cambio ou de ativo com juro dos dois lados, paga na moeda do numerario");
                         const bool peak_max = f.call != f.floating_strike;
                         if (f.lookback) {
                             if (bar || !f.option || f.scalar.empty() || f.t_reset || f.reset_fixing || c != num || f.lookback->extreme < 0.0)
@@ -3366,6 +3392,10 @@ private:
                                     o.bar = static_cast<std::uint32_t>(barriers_.size());
                                     barriers_.push_back({o.x, o.fix, std::log(bar->level), bar->up, bar->in, bar->daily});
                                 }
+                            }
+                            if (f.american && pass == 1) {
+                                o.bar = static_cast<std::uint32_t>(barriers_.size());
+                                barriers_.push_back({o.x, o.fix, 0.0, f.call, false, true, true, f.strike});  // decide-se uma vez por dia
                             }
                             if (f.lookback) {
                                 o.phi0 = pass ? phi_index(n, role, t, x, tf, {}, true) : kNone;
@@ -3661,7 +3691,8 @@ private:
             return T(step_sigma(q.x, i));
         }();
         const T shift = q.daily ? T(sig * barrier::kDailyShift) : T(0.0);
-        const T a = (q.lnH - aad::log(S[i])) * s + shift, b = (q.lnH - aad::log(S[i + 1])) * s + shift;
+        auto level = [&](std::size_t n) { return q.american ? w.edge[(&q - barriers_.data()) * nodes_.size() + n] : T(q.lnH); };
+        const T a = (level(i) - aad::log(S[i])) * s + shift, b = (level(i + 1) - aad::log(S[i + 1])) * s + shift;
         if (value_of(a) <= 0.0 || value_of(b) <= 0.0) return T(0.0);
         const T e = aad::exp(T(a * b * (-2.0 / dt) / (sig * sig)));
         if (grad) {
@@ -3671,11 +3702,17 @@ private:
         }
         return 1.0 - e;
     }
-    // A opção com barreira em t_i, com P e F prontos. `sigma`: vol do ativo que apreça em t_i, para o deslocamento do fixing diário
+    // A opção com barreira, ou a americana, em t_i, com P e F prontos. `sigma`: vol do ativo que apreça em t_i, para o deslocamento
+    // do fixing diário. `spot`: a variância até o fixing só do ativo, sem a dos juros
     template <class T>
-    T barrier_value(const Work<T>& w, const Flow& f, std::size_t i, const T& P, const T& F, const T& v, const T& sigma) const {
+    T barrier_value(const Work<T>& w, const Flow& f, std::size_t i, const T& P, const T& F, const T& v, const T& sigma, const T& spot) const {
         const BarrierState& q = barriers_[f.bar];
         const T& alive = w.alive[f.bar * nodes_.size() + i];
+        if (q.american) {  // o exercício paga com o mesmo atraso do vencimento
+            if (value_of(alive) <= 0.0) return T(0.0);
+            const T& fix = w.df[f.s_dom];
+            return alive * P / fix * american::value<T>(aad::log(w.S[f.x * nodes_.size() + i]), aad::log(F), aad::log(fix), spot, v, f.strike, f.w) * f.a;
+        }
         T out(0.0);
         if (value_of(alive) > 0.0) {
             const T lnH = std::log(f.level) + (q.daily ? T(sigma * (q.side() * barrier::kDailyShift)) : T(0.0));
@@ -3750,6 +3787,67 @@ private:
         const int who = peak_wins(value_of(lnM), std::log(value_of(S)), f, q);
         if (who == 2 || (who == 1 && q.floating)) return T(0.0);
         return ((who == 1 ? S : T(aad::exp(lnM))) - (q.floating ? S : T(f.strike))) * q.side();
+    }
+    // Fronteira de exercício das americanas em cada nó, com a curva e as vols de HOJE, igual em todos os cenários. Exercer um
+    // pouco fora do ponto ótimo muda o preço só em segunda ordem. O CVA muda em primeira: exercer antes encurta a exposição.
+    // Por isso ela é refeita em cada bump, e o adjunto a carrega (Acc::edge). rate(c, j): forward do balde j; var(x, d0, d1)
+    template <class T, class Rate, class Var>
+    std::vector<T> exercise_edges(Rate&& rate, Var&& var) const {
+        std::vector<T> out(std::any_of(barriers_.begin(), barriers_.end(), [](const auto& q) { return q.american; }) ? barriers_.size() * nodes_.size() : 0, T(0.0));
+        for (std::size_t b = 0; b < barriers_.size(); ++b) {
+            const auto& q = barriers_[b];
+            if (!q.american) continue;
+            const Flow& f = flows_[q.flow];
+            T lnP(0.0), lnQ(0.0);  // do nó i até o fixing
+            for (std::uint32_t i = q.end; i-- > 0;) {
+                const std::size_t j = static_cast<std::size_t>(nodes_[i] / kDaysPerBucket);  // os inícios de mês são nós
+                const double dt = (nodes_[i + 1] - nodes_[i]) / double(kDaysPerYear);
+                lnP = lnP - rate(dom_[q.x], j) * dt, lnQ = lnQ - rate(for_[q.x], j) * dt;
+                const T g = lnQ - lnP;
+                const bool early = american::early(-value_of(lnP), value_of(g), f.w);
+                const std::size_t at = b * nodes_.size();
+                if (i + 1 == q.end) out[at + q.end] = early ? american::boundary_end<T>(g, lnP, q.K, f.w) : T(f.w * 1e3);
+                out[at + i] = early ? american::boundary_of<T>(g, lnP, T(var(q.x, nodes_[i], nodes_[q.end]) * f.vs), q.K, f.w) : T(f.w * 1e3);
+            }
+        }
+        return out;
+    }
+    std::vector<double> exercise_edges(const State& s) const {
+        return exercise_edges<double>([&](std::size_t c, std::size_t j) { return s.curve[mkt_.base_of(c)][j] + (mkt_.curves[c].derived() ? s.curve[c][j] : 0.0); },
+                                      [&](std::size_t x, int a, int b) { return price_variance(x, a, b); });
+    }
+    void compile_exercise() {
+        for (std::uint32_t j = 0; j < flows_.size(); ++j)
+            if (flows_[j].bar != kNone) barriers_[flows_[j].bar].flow = j;
+        edge_ = exercise_edges(state());
+    }
+    // Adjunto da fronteira -> G_c(nó) = integral da forward de hoje até o nó, e vol por faixa
+    void exercise_adjoint(const State& s, const std::vector<Vec>& bedge, std::vector<Vec>& G, std::vector<Vec>* bsig) const {
+        using D = barrier::DualN<3>;
+        const std::size_t N = nodes_.size();
+        auto rate = [&](std::size_t c, std::size_t j) { return s.curve[mkt_.base_of(c)][j] + (mkt_.curves[c].derived() ? s.curve[c][j] : 0.0); };
+        for (std::size_t b = 0; b < barriers_.size(); ++b) {
+            const auto& q = barriers_[b];
+            if (!q.american) continue;
+            const Flow& f = flows_[q.flow];
+            double lnP = 0.0, lnQ = 0.0;
+            auto put = [&](std::uint32_t i, std::uint32_t at, const D& o) {
+                const Vec& w = bedge[b * N + at];
+                const double dP = o.d[1] - o.d[0], dQ = o.d[0];  // ln P = G(i) - G(fixing)
+                axpy4(G[dom_[q.x] * N + i], w, dP), axpy4(G[dom_[q.x] * N + q.end], w, -dP);
+                axpy4(G[for_[q.x] * N + i], w, dQ), axpy4(G[for_[q.x] * N + q.end], w, -dQ);
+                if (bsig) vol_pieces(q.x, nodes_[i], nodes_[q.end], [&](std::size_t k, double tau) { axpy4((*bsig)[sig_begin_[q.x] + k], w, o.d[2] * f.vs * 2.0 * sg_[sig_begin_[q.x] + k] * tau); });
+            };
+            for (std::uint32_t i = q.end; i-- > 0;) {
+                const std::size_t j = static_cast<std::size_t>(nodes_[i] / kDaysPerBucket);
+                const double dt = (nodes_[i + 1] - nodes_[i]) / double(kDaysPerYear);
+                lnP -= rate(dom_[q.x], j) * dt, lnQ -= rate(for_[q.x], j) * dt;
+                if (!american::early(-lnP, lnQ - lnP, f.w)) continue;
+                const D g = D::input(lnQ - lnP, 0), p = D::input(lnP, 1), v = D::input(variance(q.x, nodes_[i], nodes_[q.end]) * f.vs, 2);
+                if (i + 1 == q.end) put(i, q.end, american::boundary_end<D>(g, p, q.K, f.w));
+                put(i, i, american::boundary_of<D>(g, p, v, q.K, f.w));
+            }
+        }
     }
     double price_sigma(std::size_t x, std::size_t i) const {  // a vol do ativo que apreça, no passo i
         const GenericMarket& pm = mkt_.pricing ? *mkt_.pricing : mkt_;
@@ -4253,10 +4351,10 @@ private:
                 if (f.bar != kNone) {
                     if constexpr (std::is_same_v<T, aad::Number>)
                         if (w.tv) {
-                            v += barrier_value<T>(w, f, i, P, F, T((f.fwd != kNone ? w.tv->fwd[f.fwd][i] : variance(w.tv->vol.sigma[f.x], f.x, nodes_[i], nodes_[f.fix])) * f.vs), w.tv->vol.sigma[f.x][seg_at_[f.x * nodes_.size() + i]]);
+                            v += barrier_value<T>(w, f, i, P, F, T((f.fwd != kNone ? w.tv->fwd[f.fwd][i] : variance(w.tv->vol.sigma[f.x], f.x, nodes_[i], nodes_[f.fix])) * f.vs), w.tv->vol.sigma[f.x][seg_at_[f.x * nodes_.size() + i]], T(variance(w.tv->vol.sigma[f.x], f.x, nodes_[i], nodes_[f.fix]) * f.vs));
                             continue;
                         }
-                    v += barrier_value<T>(w, f, i, P, F, T((f.fwd != kNone ? forwards_[f.fwd].var[i] : price_variance(f.x, nodes_[i], nodes_[f.fix])) * f.vs), T(price_sigma(f.x, i)));
+                    v += barrier_value<T>(w, f, i, P, F, T((f.fwd != kNone ? forwards_[f.fwd].var[i] : price_variance(f.x, nodes_[i], nodes_[f.fix])) * f.vs), T(price_sigma(f.x, i)), T(price_variance(f.x, nodes_[i], nodes_[f.fix]) * f.vs));
                     continue;
                 }
                 auto black = [&](const auto& sd) {
@@ -4459,8 +4557,8 @@ private:
     }
 
     // Reverso da opção com barreira. A probabilidade de estar viva depende do câmbio em todos os nós até aqui
-    template <class DlnP, class DlnS, class Dlag, class Dsig, class Dvar>
-    void scatter_barrier(Work<double>& w, const Flow& f, std::size_t i, DlnP&& dlnP, DlnS&& dlnS, Dlag&& dlag, Dsig&& dsig, Dvar&& dvar) const {
+    template <class DlnP, class DlnS, class Dlag, class Dsig, class Dvar, class Dedge>
+    void scatter_barrier(Work<double>& w, const Flow& f, std::size_t i, DlnP&& dlnP, DlnS&& dlnS, Dlag&& dlag, Dsig&& dsig, Dvar&& dvar, Dedge&& dedge) const {
         const BarrierState& q = barriers_[f.bar];
         const std::size_t N = nodes_.size(), at = std::min<std::size_t>(i, f.fix);
         const double alive = w.alive[f.bar * N + at], P = w.df[f.s_pay], sign = q.in ? -1.0 : 1.0;
@@ -4473,7 +4571,17 @@ private:
         } else {
             const double F = forward_of(w, f, i), v = (f.fwd != kNone ? forwards_[f.fwd].var[i] : variance(f.x, nodes_[i], nodes_[f.fix])) * f.vs;
             double V = 0.0, dF = 0.0, dS = 0.0, dv = 0.0;
-            if (alive > 0.0) {
+            if (q.american) {
+                if (alive <= 0.0) return;
+                using D5 = barrier::DualN<5>;
+                const double fix = w.df[f.s_dom];
+                const D5 o = american::value<D5>(D5::input(std::log(w.S[f.x * N + i]), 0), D5::input(std::log(F), 1), D5::input(std::log(fix), 2), D5::input(variance(f.x, nodes_[i], nodes_[f.fix]) * f.vs, 3), D5::input(v, 4), f.strike, f.w);
+                dq = P / fix * f.a * o.v, V = dq * alive;
+                const double k = P / fix * f.a * alive;
+                dS = k * o.d[0], dF = k * o.d[1], dv = k * o.d[4];
+                vol_pieces(f.x, nodes_[i], nodes_[f.fix], [&](std::size_t b, double tau) { dsig(b, k * o.d[3] * f.vs * 2.0 * sg_[sig_begin_[f.x] + b] * tau); });
+                dlnP(f.s_dom, k * o.d[2] - V);
+            } else if (alive > 0.0) {
                 using barrier::Dual;
                 const double lnH = std::log(f.level) + (q.daily ? q.side() * barrier::kDailyShift * step_sigma(f.x, i) : 0.0);
                 const Dual o = barrier::alive_payoff<Dual>(Dual::input(std::log(w.S[f.x * N + i]), 0), Dual::input(std::log(F), 1), Dual::input(lnH, 2), Dual::input(v, 3), f.strike, f.w, q.up);
@@ -4496,6 +4604,7 @@ private:
             const double e = dq * alive / no_touch_step(w, q, m, g);
             if (g[0] == 0.0 && g[1] == 0.0) continue;  // longe da barreira
             dlnS(f.x, m, e * g[0]), dlnS(f.x, m + 1, e * g[1]);
+            if (q.american) dedge(m, -e * g[0]), dedge(m + 1, -e * g[1]);
             dsig(seg_at_[f.x * N + m], e * g[2]);
         }
     }
@@ -4577,7 +4686,7 @@ private:
                                     if (f.fwd != kNone) { axpy4(A.conv[forwards_[f.fwd].begin + i], wt, v * f.vs); return; }
                                     vol_pieces(f.x, nodes_[i], nodes_[f.fix], [&](std::size_t b, double tau) { axpy4(A.sig[sig_begin_[f.x] + b], wt, v * f.vs * 2.0 * sg_[sig_begin_[f.x] + b] * tau); });
                 };
-                f.bar != kNone ? scatter_barrier(w, f, i, dlnP, dlnS, dlag, dsig, dvar) : scatter_lookback(w, f, i, dlnP, dlnS, dlag, dsig, dvar);
+                f.bar != kNone ? scatter_barrier(w, f, i, dlnP, dlnS, dlag, dsig, dvar, [&](std::size_t n, double v) { axpy4(A.edge[f.bar * N + n], wt, v); }) : scatter_lookback(w, f, i, dlnP, dlnS, dlag, dsig, dvar);
                 continue;
             }
             if (i >= f.fix) {
@@ -5155,6 +5264,7 @@ private:
         std::vector<std::vector<aad::Number>> curve;
         std::vector<aad::Number> S0, lnS0;
         TapeVol vol;
+        std::vector<aad::Number> edge;
         TapeInputs(const GenericEngine& e, const State& s) : curve(e.mkt_.curves.size()), S0(s.scalar.size()), lnS0(S0) {
             for (std::size_t c = 0; c < curve.size(); ++c)
                 for (std::size_t j = 0; e.curve_on_[c] && j < e.Mact_; ++j) {
@@ -5167,7 +5277,13 @@ private:
                     S0[x].put_on_tape();
                     lnS0[x] = aad::log(S0[x]);
                 }
-            if (!e.cfg_.vega) return;
+            auto edges = [&](auto&& var) {
+                edge = e.exercise_edges<aad::Number>([&](std::size_t c, std::size_t j) { return e.mkt_.curves[c].derived() ? curve[e.mkt_.base_of(c)][j] + curve[c][j] : aad::Number(curve[c][j]); }, var);
+            };
+            if (!e.cfg_.vega) {
+                edges([&](std::size_t x, int a, int b) { return aad::Number(e.price_variance(x, a, b)); });
+                return;
+            }
             for (std::size_t c = 0; c < curve.size(); ++c) {
                 const auto& cv = e.mkt_.curves[c];
                 vol.vol.curve.emplace_back();
@@ -5202,6 +5318,7 @@ private:
             for (const auto& q : e.caplets_) vol.rate.push_back(e.rate_variance<aad::Number>(e.mkt_, q, vol.vol.curve[q.c]));
             for (const auto& q : e.forwards_) vol.fwd.push_back(e.forward_variance<aad::Number>(e.mkt_, q.x, q.end, vol.vol));
             for (const auto& d : e.dailies_) vol.daily.push_back(e.daily_var<aad::Number>(d, e.mkt_, vol.vol.sigma, vol.vol.sigma, d.cov == kNone ? nullptr : &vol.cov[d.cov]));
+            edges([&](std::size_t x, int a, int b) { return e.variance(vol.vol.sigma[x], x, a, b); });
         }
     };
 
@@ -5213,6 +5330,7 @@ private:
         Work<aad::Number> w;
         TapeRunner(const GenericEngine& en, const State& s) : e(en), scope(tape), in(en, s), w(en) {
             if (e.cfg_.vega) w.tv = &in.vol;
+            w.edge = in.edge;
             tape.set_mark();
         }
 
@@ -5361,8 +5479,10 @@ private:
         double* ses[] = {&r.cva_se, &r.dva_se, &r.fva_se, &r.colva_se};
         State* grads[] = {&r.dcva, &r.ddva, &r.dfva, &r.dcolva};
         VolState* vegas[] = {&r.vcva, &r.vdva, &r.vfva, &r.vcolva};
+        auto G = a.G, sig = a.sig;
+        if (mode == SensMode::Hybrid && !edge_.empty()) exercise_adjoint(s0, a.edge, G, cfg_.vega ? &sig : nullptr);
         if (mode == SensMode::Hybrid && cfg_.vega) {
-            auto bvol = a.vol, bsig = a.sig;
+            auto bvol = a.vol, bsig = std::move(sig);
             for (std::size_t c = 0; c < mkt_.curves.size(); ++c)
                 if (curve_on_[c] && !mkt_.curves[c].derived()) drift_adjoint(c, &a.mu[mu_begin_[c]], bvol, bsig);
             for (const auto& l : logs_) convexity_adjoint(l, &a.conv[l.begin], bvol, bsig);
@@ -5384,7 +5504,7 @@ private:
         }
         for (std::size_t m = 0; m < kMeasures; ++m) {
             *ses[m] = se(a.m1[m], a.m2[m]);
-            if (mode == SensMode::Hybrid) *grads[m] = from_nodes(a.G, a.X, m, s0, 1.0 / n);
+            if (mode == SensMode::Hybrid) *grads[m] = from_nodes(G, a.X, m, s0, 1.0 / n);
             if (mode == SensMode::FullTape) *grads[m] = from_tape(a.tape, m, s0, 1.0 / n, vegas[m]);
         }
     }
@@ -5443,6 +5563,7 @@ private:
     std::vector<Caplet> caplets_;
     std::vector<ForwardVar> forwards_;
     std::vector<BarrierState> barriers_;
+    std::vector<double> edge_;  // exercise_edges() do estado inicial
     std::vector<LookbackState> lookbacks_;
     std::vector<RateCov> covs_;
     std::map<std::tuple<int, std::vector<std::uint32_t>, std::vector<int>, std::vector<double>, int>, std::uint32_t> cov_id_;
@@ -5686,6 +5807,12 @@ inline GenericTrade lookback_on(std::string id, const std::string& dom, const st
     GenericTrade t = european_on(std::move(id), dom, asset, K.value_or(0.0), T_fix, T_pay, quantity, call);
     t.flows[0].floating_strike = !K;
     t.flows[0].lookback = Lookback{daily, extreme};
+    return t;
+}
+// Americana: exercício em qualquer dia até T_fix, pago com o mesmo atraso do vencimento (T_pay - T_fix)
+inline GenericTrade american_on(std::string id, const std::string& dom, const std::string& asset, double K, double T_fix, double T_pay, double quantity, bool call) {
+    GenericTrade t = european_on(std::move(id), dom, asset, K, T_fix, T_pay, quantity, call);
+    t.flows[0].american = true;
     return t;
 }
 // Knock-in ou knock-out. O nível acima do câmbio de `spot` é barreira de alta; abaixo, de baixa

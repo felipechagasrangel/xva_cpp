@@ -9,6 +9,7 @@
 //             call_usd | put_usd: europeia de cambio | collar_usd: compra a call de level2 e vende a put de level (lado +1)
 //             call_spread_usd | put_spread_usd: entre level e level2 | digital_call_usd | digital_put_usd: o notional e o valor pago
 //             lookback_call_usd (maximo - strike) | lookback_put_usd (strike - minimo) | ..._float: cambio final - minimo, maximo - cambio final
+//             american_call_usd | american_put_usd: exercicio em qualquer dia
 //             call_out_usd | put_out_usd | call_in_usd | put_in_usd: knock-out e knock-in
 //             ndf_usd_asian | call_usd_asian | put_usd_asian: sobre a media do cambio
 //             ..._asian_float: strike flutuante, cambio final contra a media (level vazio)
@@ -202,7 +203,8 @@ static QuoteTrade make_commodity(const std::vector<std::string>& c, std::size_t 
 static const std::map<std::string, const char*> kFxOptions{{"call_usd", "Call USD"}, {"put_usd", "Put USD"}, {"collar_usd", "Collar USD"}, {"call_spread_usd", "Call spread USD"},
     {"put_spread_usd", "Put spread USD"}, {"digital_call_usd", "Digital USD, paga se subir"}, {"digital_put_usd", "Digital USD, paga se cair"},
     {"call_out_usd", "Call knock-out USD"}, {"put_out_usd", "Put knock-out USD"}, {"call_in_usd", "Call knock-in USD"}, {"put_in_usd", "Put knock-in USD"},
-    {"lookback_call_usd", "Call lookback USD"}, {"lookback_put_usd", "Put lookback USD"}, {"lookback_call_usd_float", "Call lookback USD, strike = mínimo"}, {"lookback_put_usd_float", "Put lookback USD, strike = máximo"}};
+    {"lookback_call_usd", "Call lookback USD"}, {"lookback_put_usd", "Put lookback USD"}, {"lookback_call_usd_float", "Call lookback USD, strike = mínimo"}, {"lookback_put_usd_float", "Put lookback USD, strike = máximo"},
+    {"american_call_usd", "Call americana USD"}, {"american_put_usd", "Put americana USD"}};
 static QuoteTrade make_fx_option(const std::vector<std::string>& c, std::size_t k, const GenericMarket& m, const GenericConfig& cfg, double& level, double& level2, const std::optional<Extinguisher>& ext) {
     const std::string id = "NOVO" + std::to_string(k + 1), &p = c[0], pair = c[11].empty() ? "USDBRL" : c[11], who = "trade " + std::to_string(k + 1);
     const double side = number(c[1]), N = number(c[2]), days = number(c[3]), T = days / kDaysPerYear, fix = T - 2.0 / kDaysPerYear;
@@ -229,6 +231,7 @@ static QuoteTrade make_fx_option(const std::vector<std::string>& c, std::size_t 
     if (!std::isfinite(level) || !std::isfinite(level2) || !(level > 0.0) || ((collar || spread) && !(level2 > level))) throw std::invalid_argument(who + ": o segundo strike precisa ser maior que o primeiro");
     std::string name = kFxOptions.at(p);
     name.replace(name.find("USD"), 3, currency(pair));
+    if (p.compare(0, 9, "american_") == 0) return {american_on(id, "DI", pair, level, fix, T, q, p.compare(9, 4, "call") == 0), name, N, T, {}};
     if (p.compare(0, 9, "lookback_") == 0) {
         const bool floating = p.size() > 6 && p.substr(p.size() - 6) == "_float";
         if (floating && !c[4].empty()) throw std::invalid_argument(who + ": strike flutuante: o strike e o maximo ou o minimo, deixe-o vazio");
@@ -272,6 +275,27 @@ static barrier::SmilePrice path_prices(const GenericMarket& m, const GenericFlow
     const double k = f.amount * std::exp(-zero_rate(m, f.curve, f.t_pay) * f.t_pay);
     p.one_vol *= k, p.smile *= k, p.european *= k;
     return p;
+}
+
+// A americana contra a europeia, em R$, pelo notional do trade, sem a extinção. exercise: câmbio a partir do qual vale exercer
+// hoje (0: não vale em nível nenhum)
+struct AmericanView {
+    double european = 0.0, price = 0.0, exercise = 0.0;
+    bool now = false;
+};
+static AmericanView american_view(const GenericMarket& m, const GenericFlow& f) {
+    const std::size_t x = m.scalar(f.scalar);
+    const auto& s = m.scalars[x];
+    const double T = f.t_fix.value_or(f.t_pay), w = f.call ? 1.0 : -1.0, a = spot_only_vol(s, T), b = T >= 1.0 / 12 ? model_spot_vol(m, x, T) : s.sigma(0);
+    const auto smile = m.smiles.find(f.scalar);
+    const double scale = smile == m.smiles.end() ? 1.0 : smile->second.ratio(f.strike, T), v = a * a * T * scale * scale, vf = b * b * T * scale * scale;
+    const double R = zero_rate(m, s.drift.dom, T) * T, g = R - zero_rate(m, s.drift.foreign, T) * T, sd = std::sqrt(vf), d = (std::log(s.S0 / f.strike) + g) / sd + 0.5 * sd;
+    const double k = f.amount * std::exp(-zero_rate(m, f.curve, f.t_pay) * f.t_pay);
+    AmericanView o;
+    o.european = k * w * (s.S0 * std::exp(g) * aad::normal_cdf(w * d) - f.strike * aad::normal_cdf(w * (d - sd)));
+    o.price = k * std::exp(R) * american::value<double>(std::log(s.S0), std::log(s.S0) + g, -R, v, vf, f.strike, w);
+    if (american::early(R, g, w)) o.exercise = std::exp(american::boundary(g, std::exp(-R), v, f.strike, w)), o.now = w * (s.S0 - o.exercise) >= 0.0;
+    return o;
 }
 
 static QuoteTrade make_trade(const std::vector<std::string>& c, std::size_t k, const GenericMarket& m, const GenericConfig& cfg, double& level, const std::optional<Extinguisher>& ext) {
@@ -692,6 +716,12 @@ static int run(int argc, char** argv) {
                     w.key("vol_barrier");
                     auto v = w.object();
                     w.key("one_vol") = p.one_vol, w.key("smile") = p.smile, w.key("european") = p.european, w.key("survival") = p.survival, w.key("has_smile") = s.market.smiles.count(f0[0].scalar) > 0;
+                }
+                if (const auto& f0 = trades[k].trade.flows; f0.size() == 1 && f0[0].american) {
+                    const auto am = american_view(s.market, f0[0]);
+                    w.key("vol_american");
+                    auto v = w.object();
+                    w.key("european") = am.european, w.key("price") = am.price, w.key("exercise") = am.exercise, w.key("now") = am.now;
                 }
                 if (!s.market.smiles.empty()) {
                     std::vector<StrikeVol> used;
