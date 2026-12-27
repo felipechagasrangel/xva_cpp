@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Histórico de cotações</title>
+<style>/*CSS*/</style>
+</head>
+<body data-role="trader">
+<header><h1>Histórico de cotações</h1><p class="sub" id="subtitle">Trader</p></header>
+<main style="padding-top:16px"><div id="problem"></div><div id="main"></div></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+/*QUOTE*/
+const sum=(a,f)=>a.reduce((x,y)=>x+f(y),0),pct=x=>nf(0).format(100*x)+"%",state={by:"trader",status:"*",from:"*"};
+let H=[];
+const BY={trader:["Trader",q=>q.trader||"sem aprovação"],client:["Cliente",q=>q.set||"Cliente novo"],sales:["Sales",q=>q.sales],basis:["Base do FVA",q=>q.basis?basisName(q.basis):"sem aprovação"],product:["Produto",q=>q.trades.length>1?"Vários":q.trades[0]||"–"],rating:["Rating",q=>q.rating||"–"]};
+// Margem: FVA aprovado menos a média do modelo. Em bp a.a., ponderada pelo tamanho e prazo dos trades
+const stats=a=>{const ap=a.filter(q=>q.fva!=null),won=a.filter(q=>q.status==="won"),lost=a.filter(q=>q.status==="lost"),m=sum(ap,q=>q.fva-q.mean),b=sum(ap,q=>q.bp_value),n=won.length+lost.length;
+  return{n:a.length,approved:ap.length,won:won.length,lost:lost.length,hit:n?won.length/n:null,margin:ap.length?m:null,bp:b?m/b:null,volume:sum(won,q=>q.notional),fva:sum(won,q=>q.fva)};};
+const select=(label,key,opts)=>el("label",{},label,options(el("select",{onchange:e=>{state[key]=e.target.value;draw();}}),opts,state[key]));
+function draw(){
+  hideTip();const dates=[...new Set(H.map(q=>q.date))],out=[];
+  out.push(el("div",{class:"filters"},select("Desde","from",[["*","o início"],...dates.map(d=>[d,dm(d,1)])]),select("Situação","status",[["*","Todas"],...[...new Set(H.map(q=>q.status))].map(s=>[s,ST[s]])]),select("Agrupar por","by",Object.entries(BY).map(([k,v])=>[k,v[0]]))));
+  const A=H.filter(q=>(state.from==="*"||q.date>=state.from)&&(state.status==="*"||q.status===state.status)),S=stats(A);
+  if(!A.length){$("main").replaceChildren(...out,el("p",{class:"note"},"Nenhuma cotação com estes filtros."));return;}
+  out.push(el("div",{class:"tiles"},tile("Cotações",String(S.n),`${S.approved} aprovadas`),tile("Fecharam",S.hit==null?"–":pct(S.hit),`${S.won} fechadas, ${S.lost} perdidas`),tile("Margem média sobre o modelo",S.bp==null?"–":nf(1).format(S.bp)+" bp a.a.",S.margin==null?"":compact(S.margin)+" no total"),tile("Volume fechado",compact(S.volume)),tile("FVA cobrado nas fechadas",compact(S.fva))));
+  const f=BY[state.by][1],groups=[...new Set(A.map(f))].map(k=>({name:k,s:stats(A.filter(q=>f(q)===k))})).sort((a,b)=>b.s.n-a.s.n),P=x=>x==null?"–":x;
+  out.push(el("div",{class:"grid"},el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por "+BY[state.by][0].toLowerCase()),el("p",{class:"sub"},"Margem = FVA aprovado menos a média do modelo. Taxa de fechamento só conta o que o Sales registrou"))),
+      matrix(BY[state.by][0],[...groups,{name:"Total",s:S,total:true}],[...[["Cotações","n"],["Aprovadas","approved"],["Fechadas","won"],["Perdidas","lost"]].map(([n,k])=>({name:n,plain:1,get:r=>String(r.s[k])})),{name:"Taxa de fechamento",plain:1,get:r=>r.s.hit==null?"–":pct(r.s.hit)},{name:"Margem (bp a.a.)",get:r=>r.s.bp==null?"–":r.s.bp},{name:"Margem (R$)",get:r=>P(r.s.margin)},{name:"Volume fechado",plain:1,get:r=>r.s.volume}])),
+    card("Cotações",A.length>200?`As 200 mais recentes de ${A.length}`:"",null,[["Cotação","Cliente","Trades","Notional","Rating","FVA do modelo","FVA aprovado","Base","Trader","Sales","Situação","Motivo"],A.slice(0,200).map(q=>[`${dm(q.date,1)} ${q.id}`,q.set||"Cliente novo",q.trades.length>1?q.trades.length+" trades":q.trades[0],compact(q.notional),q.rating,q.mean==null?null:compact(q.mean),q.fva==null?null:compact(q.fva),q.basis?basisName(q.basis):null,q.trader,q.sales,pill(q.status),q.reason])],{wide:true})));
+  $("main").replaceChildren(...out);
+}
+(async()=>{try{H=await api("history");$("subtitle").textContent=`Trader · ${H.length} cotações gravadas`;if(H.length)draw();else $("main").replaceChildren(el("p",{class:"sub"},"Nenhuma cotação gravada ainda."));}catch(e){$("problem").replaceChildren(el("p",{class:"msg"},e.message+". Use o endereço completo impresso pelo servidor."));}})();
+</script>
+</body>
+</html>

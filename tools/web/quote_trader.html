@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aprovação de FVA: Trader</title>
+<style>/*CSS*/</style>
+</head>
+<body data-role="trader">
+<header><h1>Aprovação de FVA</h1><p class="sub" id="subtitle">Trader</p></header>
+<main style="padding-top:16px"><div id="problem"></div><div class="split"><div id="side"></div><div id="detail"></div></div></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+/*QUOTE*/
+let U=null;
+const M=["CVA","DVA","FVA","ColVA"],tot=v=>v[0]-v[1]+v[2]+v[3],pname=l=>"P"+String(l).replace(".",",");
+const ADJ=[["rating","Rating"],["rates_bp","Juros (bp)"],["fx_pct","Câmbio (%)"],["vol_pct","Vols (%)"],["funding_bp","Funding (bp)"],["default_fx_pct","Dólar no default (%)"],["rates_vol","Vol de juros"]],HW={hw1:"Hull-White 1 fator",hw2:"Hull-White 2 fatores",hw3:"Hull-White 3 fatores"};
+const adjText=a=>Object.entries(a).map(([k,v])=>`${ADJ.find(q=>q[0]===k)[1]} ${typeof v==="number"&&v>0?"+":""}${HW[v]||v}`).join(", ")||"sem ajustes";
+function histogram(f,mark){
+  const W=1100,H=230,L={l:50,r:14,t:30,b:26},top=Math.max(...f.bins)*100,y=scale(0,top,4),{s,Y}=frame(W,H,L,y,"% dos cenários"),lo=f.lo,hi=f.hi>f.lo?f.hi:f.lo+1,X=v=>L.l+(Math.min(Math.max(v,lo),hi)-lo)/(hi-lo)*(W-L.l-L.r),n=f.bins.length,w=(W-L.l-L.r)/n;
+  f.bins.forEach((b,i)=>{const g=sv("g");g.append(sv("rect",{x:L.l+i*w,y:L.t,width:w,height:H-L.t-L.b,fill:"transparent"}));if(b)g.append(sv("path",{d:barPath(L.l+i*w+1,w-2,Y(0),Y(b*100)),fill:css("--s3")}));
+    hover(g,`${fmt(lo+i*(hi-lo)/n)} a ${fmt(lo+(i+1)*(hi-lo)/n)}`,[[css("--s3"),"dos cenários",nf(1).format(b*100)+"%"]]);s.append(g);});
+  const x=scale(lo,hi,7);for(const t of x.ticks)if(t>=lo&&t<=hi)s.append(sv("text",{x:X(t),y:H-6,"text-anchor":"middle"},tick(t,x.step,Math.max(Math.abs(lo),Math.abs(hi)))));
+  const line=(v,name,dash,row)=>s.append(sv("line",{x1:X(v),x2:X(v),y1:L.t-4,y2:Y(0),stroke:css("--ink"),"stroke-width":1.5,...(dash?{"stroke-dasharray":"5 4"}:{})}),sv("text",{x:X(v)+(X(v)>W-130?-5:5),y:row,"text-anchor":X(v)>W-130?"end":"start",class:"strong"},name));
+  line(f.mean,"Média "+compact(f.mean),false,10);if(mark!=null&&mark!==f.mean)line(mark,"Escolhido "+compact(mark),true,24);return s;
+}
+function detail(q){
+  const out=[el("div",{class:"filters"},el("h2",{},`${q.id} · ${client(q)} · versão ${q.version}`),pill(q.status),el("span",{class:"sub"},`pedido por ${q.sales}`+(q.note?`: “${q.note}”`:"")))];
+  if(q.status==="pricing")return[...out,el("p",{class:"sub"},"Calculando…")];
+  const who=user(),history=card("Histórico","Tudo o que aconteceu com esta cotação",null,[["Hora","O que houve","Quem","Detalhe"],[...q.events].reverse().map(e=>[hhmm(e.at),{submitted:"pedida",priced:"calculada",failed:"cálculo falhou",repriced:"recotada com ajustes",requoted:"recotação pedida pelo Sales",approved:"aprovada",rejected:"recusada",won:"cliente fechou",lost:"cliente não fechou"}[e.type],e.user,
+    e.type==="approved"?`FVA ${compact(e.fva)} (${basisName(e.basis)}), média do modelo ${compact(e.model_mean)}${e.premise?` · taxa de ${e.premise.map(ccy).join(", ")} por premissa`:""}${e.reason?" · "+e.reason:""}`:e.type==="repriced"?adjText(e.adjust):e.reason||e.error||(e.version?"versão "+e.version:"")])]);
+  const inp={},adjust=()=>{const f=el("div",{class:"form"},...ADJ.map(([k,n])=>field(n,inp[k]=k==="rating"?options(el("select"),[["","o do cliente"],...U.ratings.map(r=>[r,r])],q.adjust.rating||""):k==="rates_vol"?options(el("select"),[["","PCA (HJM)"],...Object.entries(HW)],q.adjust.rates_vol||""):el("input",{size:"8",value:q.adjust[k]==null?"":String(q.adjust[k]).replace(".",","),placeholder:"0",inputmode:"decimal"}))));
+    const b=el("button",{type:"button",class:"btn",onclick:()=>act(b,`quotes/${q.id}/reprice`,()=>{const a={user:who.value};for(const[k,n]of ADJ){const v=["rating","rates_vol"].includes(k)?inp[k].value||null:parse(inp[k].value,n,false);if(v!=null&&v!==0)a[k]=v;}return a;})},"Recotar com ajustes");f.append(b);return f;};
+  if(q.status==="error")return[...out,el("p",{class:"msg"},q.error),history];
+  const r=q.result,f=r.fva,I=r.incremental,pend=q.status==="pending";let basis=q.approval?q.approval.basis:"mean",chosen=()=>basis==="mean"?f.mean:basis==="manual"?typed():f.values[f.levels.findIndex(l=>"p"+l===basis)];
+  const typed=()=>{try{return parse(manual.value,"FVA manual")??NaN;}catch{return NaN;}},manual=el("input",{size:"12",inputmode:"decimal",value:q.approval&&q.approval.basis==="manual"?nf(0).format(q.approval.fva):"",oninput:()=>{basis="manual";sync();}}),valid=options(el("select"),[["5","5 min"],["15","15 min"],["30","30 min"],["60","1 hora"],["240","4 horas"]],"15"),reason=el("input",{size:"34",maxlength:"300"}),hist=el("div"),charge=el("p",{class:"sub",style:"margin:10px 0"});
+  const B=[["mean","Média",f.mean],...f.levels.map((l,i)=>["p"+l,pname(l),f.values[i]])].filter(b=>b[0]==="mean"||f.levels.indexOf(+b[0].slice(1))>=3);
+  const pickRow=el("div",{class:"form"});
+  function sync(){const v=chosen();hist.replaceChildren(histogram(f,isFinite(v)?v:null));pickRow.replaceChildren(...B.map(b=>el("button",{type:"button",class:"btn"+(basis===b[0]?" main":""),"aria-pressed":String(basis===b[0]),onclick:()=>{basis=b[0];sync();}},`${b[1]}: ${compact(b[2])}`)));if(!pend)pickRow.querySelectorAll("button").forEach(b=>b.disabled=true);
+    const t=I[0]-I[1]+v+I[3];charge.textContent=isFinite(v)?`Com FVA de ${compact(v)}, a cobrança total fica em ${compact(t)} (${perBp(t,r)} sobre os notionais). ${basis==="mean"?"":`São ${compact(v-f.mean)} ${v>=f.mean?"acima":"abaixo"} da média.`}`:"Digite o FVA manual.";}
+  sync();
+  const ok=el("button",{type:"button",class:"btn main",onclick:()=>act(ok,`quotes/${q.id}/approve`,()=>({user:who.value,version:q.version,basis,value:basis==="manual"?parse(manual.value,"FVA manual"):undefined,reason:reason.value,valid_minutes:+valid.value}))},"Aprovar e liberar ao Sales"),no=el("button",{type:"button",class:"btn",onclick:()=>act(no,`quotes/${q.id}/reject`,()=>({user:who.value,reason:reason.value}))},"Recusar");
+  if(q.status==="approved")out.push(el("p",{class:"sub"},`Aprovada por ${q.approval.user}, com FVA de ${compact(q.approval.fva)}, válida até ${hhmm(q.approval.valid_until)}. Recotar cancela a aprovação.`));
+  const done=["won","lost"].includes(q.status);if(done)out.push(el("p",{class:"sub"},`${q.status==="won"?"O cliente fechou":"O cliente não fechou"}, registrado por ${q.outcome.user}${q.outcome.reason?": "+q.outcome.reason:""}. FVA aprovado: ${compact(q.approval.fva)}.`));
+  if(q.status==="rejected")out.push(el("p",{class:"msg"},"Recusada: "+q.reason));
+  if(Object.keys(q.adjust).length)out.push(el("p",{class:"sub"},"Ajustes nesta versão: "+adjText(q.adjust)+"."));
+  if(r.rating_extrapolated)out.push(el("p",{class:"msg"},`A curva do rating ${r.rating} foi extrapolada: a fonte de mercado não a publica.`));
+  const C=r.currencies||[],premise=C.filter(c=>c.source==="premissa").map(c=>ccy(c.pair));
+  for(const c of C){const o=origin(c,c.maturity);if(o&&o.bad)out.push(el("p",{class:"msg"},o.text));}
+  if(C.length)out.push(el("p",{class:"sub"},jumpNote(C.map(c=>c.pair))));
+  const G=r.commodities||[];for(const c of G){const x=farFuture(c,c.maturity);if(x)out.push(el("p",{class:"msg"},x));}
+  const factor=f=>{const c=U.commodities.find(c=>c.pair===f||ccy(c.pair)===f);return c?`${c.name} em US$`:f;},slope=f=>{const c=U.commodities.find(c=>ccy(c.pair)+" curva"===f);return c?`${c.name}: inclinação da curva futura`:f;};
+  const V=r.vols||{},vn=x=>({historica:"histórica",implicita:"implícita",sintetica:"sintética"})[x]||"de origem não informada";
+  if(V.va==="historica")out.push(el("p",{class:"msg"},"CVA, DVA e FVA estão com vol histórica. São preços: o certo é vol implícita, e falta o arquivo calibrado às opções."));
+  if(V.pfe==="implicita")out.push(el("p",{class:"msg"},"O PFE está com vol implícita, e não a histórica. Não compare com o limite."));
+  if(r.vols)out.push(el("p",{class:"sub"},`Vol dos VAs: ${vn(V.va)}${V.va_kept?` (sem cotação de opção, histórica: ${V.va_kept.split(" ").join(", ")})`:""}. Vol do PFE: ${vn(V.pfe)}, câmbio ${V.pfe_fx_drift==="zero"?"parado em média":"pelo diferencial de juros"}.`));
+  // O pico pode ficar parado e o trade consumir limite em outro prazo: por isso o maior aumento, data a data
+  const E=r.exposure,peak=v=>v&&v.length?Math.max(...v):null,pk=[E.pfe_before,E.pfe_after,E.pfe_alone].map(peak),lim=r.pfe_limit||0,usage=v=>lim&&v!=null?100*v/lim:null,pct=v=>v==null?null:nf(0).format(v)+"%",over=lim&&pk[1]>lim;
+  const inc=(E.pfe_after||[]).map((v,i)=>v-E.pfe_before[i]),at=inc.indexOf(Math.max(...inc)),up=inc.length?{v:Math.max(0,inc[at]),t:E.t[at]}:null;
+  out.push(el("div",{class:"tiles"},tile("FVA incremental, média",compact(f.mean),`erro padrão ${fmt(f.std_error)} · ${perBp(f.mean,r)}`,true),tile("Total incremental",compact(tot(I)),"CVA − DVA + FVA + ColVA"),tile("CVA",compact(I[0]),"isolado: "+compact(r.alone[0])),tile("− DVA",compact(-I[1]),"isolado: "+compact(-r.alone[1])),tile("ColVA",compact(I[3]),"isolado: "+compact(r.alone[3])),...(up?[tile("Maior aumento do PFE",compact(up.v),`${up.v>0?`em ${yr(up.t)} · `:""}pico: ${compact(pk[0])} → ${compact(pk[1])}${lim?` (${pct(usage(pk[1]))} do limite)`:""}`)]:[])));
+  const wide=(t,s,...k)=>el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},t),s?el("p",{class:"sub"},s):null)),...k);
+  const cols=[["Antes",r.before,pk[0]],["Depois",r.after,pk[1]],["Incremental",I,pk[1]-pk[0]],["Só os novos, isolados",r.alone,pk[2]]],S=r.scenarios,sens=r.sensitivities;
+  const kinds={curve:"+1 bp",future:"+1 bp a.a.",spot:"+1%",curve_vol:"vol +1%",spot_vol:"vol +1 pt",credit:"CDS +1 bp",own_credit:"nosso CDS +1 bp",borrow:"captação +1 bp",lend:"aplicação +1 bp",col_rec:"col. recebido +1 bp",col_post:"col. entregue +1 bp"},agg={};for(const x of sens){const k=x.kind+"|"+x.factor;agg[k]=(agg[k]||[0,0,0,0]).map((v,i)=>v+x.value[i]);}
+  out.push(el("div",{class:"grid"},
+    wide("Quanto custa financiar estes trades","Distribuição do FVA incremental entre os cenários. À direita, os cenários em que financiar sai mais caro",hist,el("p",{class:"sub",style:"margin:10px 0 6px"},"Base da cobrança"),pickRow,charge,
+      pend?el("div",{class:"form"},field("Seu nome",who),field("FVA manual (R$)",manual),field("Validade",valid),field(premise.length?`Justificativa (obrigatória: ${premise.join(", ")} é premissa)`:"Justificativa",reason),ok,no):null),
+    C.length?wide("E se a taxa da moeda estiver errada?","Quanto o XVA incremental muda, em R$, se a taxa da moeda for 1 ponto maior que a usada (aproximação linear; um ponto menor dá o contrário). O MtM dos trades também muda, e não está aqui",
+      table(["Moeda","Taxa a.a.","De onde veio","Último termo","Prazo do trade",...M,"Total"],C.map(c=>[ccy(c.pair),nf(2).format(c.rate*100)+"%",SOURCE[c.source],c.last_quote?yrs(c.last_quote):"nenhum",yrs(c.maturity),...c.drift,tot(c.drift)]))):null,
+    G.length?wide("Commodities destes trades","Preço futuro em US$ no vencimento, como o modelo o vê. A vol em R$ junta a da commodity, a do dólar e a correlação entre as duas",
+      table(["Commodity","À vista US$","Futuro US$","Último futuro cotado","Prazo do trade","Vol em US$","Vol em R$","Vol em R$ no PFE","Correlação com o dólar"],G.map(c=>[`${c.name} (${c.unit})`,nf(c.spot_usd<1?4:2).format(c.spot_usd),nf(c.future_usd<1?4:2).format(c.future_usd),yrs(c.last_quote),yrs(c.maturity),...[c.vol_usd,c.vol,c.vol_pfe].map(v=>nf(1).format(v*100)+"%"),nf(0).format(c.corr_usd*100)+"%"]))):null,
+    r.trades.some(t=>t.vol_strike)?wide("Vol do strike","Com smile, cada opção usa a vol do strike dela, hoje e nos cenários. Os cenários são sorteados com a vol no dinheiro",
+      table(["Opção","Strike","Vol no dinheiro","Vol usada","Diferença"],r.trades.map((t,i)=>[t,i]).filter(([t])=>t.vol_strike).flatMap(([t,i])=>(t.vol_legs||[[t.level,t.vol_atm,t.vol_strike]]).map(([k,a,v],j)=>[j?"":t.product,level(q.trades[i].product,k),nf(2).format(a*100)+"%",nf(2).format(v*100)+"%",(v>=a?"+":"−")+nf(2).format(Math.abs(v-a)*100)+" pontos"])))):null,
+    r.trades.some(t=>t.vol_barrier)?wide("Barreira, lookback e smile",r.trades.some(t=>t.vol_barrier&&!t.vol_barrier.has_smile)?"O mercado de hoje não tem smile desta moeda: as duas colunas são iguais. É nesses produtos que o smile mais pesa":"O preço depende da vol em vários níveis: strike, barreira, máximo e mínimo. O MtM e os VAs usam uma só, a do strike (no strike flutuante, a do dinheiro). A coluna com smile junta as outras (vanna-volga na barreira, toque nível a nível na lookback), e a diferença não está no MtM nem nos VAs. Sem a extinção, se houver",
+      table(["Opção","Barreira","Toca","Europeia","Uma vol","Com smile","Diferença"],r.trades.filter(t=>t.vol_barrier).map(t=>{const b=t.vol_barrier;return[t.product,barrierText(t).replace(", barreira ","").trim(),t.barrier?touchChance(b):"·",compact(b.european),compact(b.one_vol),compact(b.smile),compact(b.smile-b.one_vol)];}))):null,
+    G.some(c=>c.quanto)?wide("Correlação no quanto","O câmbio é fixo, então o preço depende da correlação entre a commodity e o dólar. Ela não tem cotação direta: é premissa",
+      table(["Commodity","Futuro US$","Correlação usada","Futuro do quanto","Com +10 pontos","Com −10 pontos"],G.filter(c=>c.quanto).map(c=>[c.name,...[c.future_usd].map(nf(c.spot_usd<1?4:2).format),nf(0).format(c.corr_usd*100)+"%",...[c.quanto_future,c.quanto_future_up,c.quanto_future_dn].map(nf(c.spot_usd<1?4:2).format)]))):null,
+    done?null:wide("Ajustar premissas","A cotação inteira é refeita, com e sem os trades novos. A taxa dos trades não muda",pend?null:el("div",{class:"form",style:"margin-bottom:10px"},field("Seu nome",who)),adjust()),
+    wide("O que muda no netting set",r.existing_trades?`${r.netting_set}, rating ${r.rating}, ${r.existing_trades} trades hoje${r.csa?", com CSA":", sem CSA"}${r.default_fx_pct?`, dólar ${r.default_fx_pct>0?"+":""}${nf(1).format(r.default_fx_pct)}% no default do cliente`:""}. A diferença entre o incremental e o isolado é o efeito do netting. O pico do PFE pode não mudar e o trade consumir limite em outro prazo: veja o gráfico`:`Cliente novo, rating ${r.rating}${r.csa?", com CSA":", sem CSA"}`,r.csa_terms?el("p",{class:"sub",style:"margin-bottom:6px"},csaText(r.csa_terms)):null,matrix("",cols.map(([name,v,p])=>({name,v,p,total:name==="Incremental"})),[...M.map((n,i)=>({name:n,plain:1,get:q=>q.v[i]})),{name:"Total",plain:1,get:q=>tot(q.v)},{name:"Pico do PFE",plain:1,get:q=>q.p},...(lim?[{name:"Uso do limite",plain:1,get:q=>pct(usage(q.p))}]:[])])),
+    wide("E se o cenário mudar?","VAs incrementais, em R$, com o choque aplicado ao netting set inteiro. A cor mostra a diferença para o caso base",matrix("Cenário",[{name:"Base",v:I,total:true},...S.map(s=>({name:s.name+(s.rating?` (${s.rating})`:""),v:s.value}))],[...M.map((n,i)=>({name:n,plain:1,get:q=>q.v[i]})),{name:"Total",plain:1,get:q=>tot(q.v)},{name:"Δ FVA",get:q=>q.v[2]-I[2]},{name:"Δ total",get:q=>tot(q.v)-tot(I)}])),
+    card("PFE antes e depois",(lim?`Exposição no quantil 97,5%, R$ de cada data. Limite de ${compact(lim)}: uso vai de ${pct(usage(pk[0]))} para ${pct(usage(pk[1]))}${over?", acima do limite":""}`:"Exposição no quantil 97,5%, R$ de cada data. Sem limite cadastrado"),()=>[legend([["Antes",css("--s1"),1],["Depois",css("--s2"),1],...(E.pfe_alone?[["Só os novos",css("--s3"),1]]:[])]),lines({x:E.t,unit:"R$",pad:74,labels:false,range:[0,Math.max(...pk.filter(v=>v!=null),pk[1]>.3*lim?lim:0)],refs:lim?[{name:"Limite",v:lim}]:[],series:[{name:"PFE antes",color:css("--s1"),y:E.pfe_before},{name:"PFE depois",color:css("--s2"),y:E.pfe_after},...(E.pfe_alone?[{name:"Só os novos",color:css("--s3"),y:E.pfe_alone}]:[])]})],[["t (anos)","Antes","Depois","Aumento","Só os novos"],E.t.map((t,i)=>[nf(2).format(t),E.pfe_before[i],E.pfe_after[i],inc[i],E.pfe_alone?E.pfe_alone[i]:null])]),
+    card("Exposição antes e depois","EPE e −ENE descontadas, R$"+(r.trades.some(t=>t.reference)?". Com extinguisher, a EPE é a que o default do cliente encontra; o FVA usa outra, com o cliente vivo":""),()=>[legend([["Antes",css("--s1"),1],["Depois",css("--s2"),1]]),lines({x:E.t,unit:"R$",pad:20,labels:false,series:[{name:"EPE antes",color:css("--s1"),y:E.epe_before},{name:"EPE depois",color:css("--s2"),y:E.epe_after},{name:"−ENE antes",color:css("--s1"),y:E.ene_before.map(v=>-v)},{name:"−ENE depois",color:css("--s2"),y:E.ene_after.map(v=>-v)}]})],[["t (anos)","EPE antes","EPE depois","ENE antes","ENE depois"],E.t.map((t,i)=>[nf(2).format(t),E.epe_before[i],E.epe_after[i],E.ene_before[i],E.ene_after[i]])]),
+    card("Risco que os trades trazem","Sensibilidade incremental, R$ por choque",null,[["Fator","Choque",...M,"Total"],Object.entries(agg).map(([k,v])=>{const[a,b]=k.split("|");return[["credit","own_credit","borrow","lend","col_rec","col_post"].includes(a)?(b.startsWith("ref ")?"Terceiro "+b.slice(4):"Spread"):a==="spot_vol"&&G.some(c=>c.pair===b)?factor(b).replace("US$","R$"):a==="future"?slope(b):factor(b),kinds[a],...v,tot(v)];}).filter(x=>x.slice(2).some(v=>Math.abs(v)>=.005))]),
+    card("Trades pedidos",null,null,[["Produto","Nós","Notional","Prazo","Taxa, spread ou strike"],tradeRows(q,r.trades)]),...flowCards(q),history));
+  return out;
+}
+(async()=>{try{U=await api("universe");$("subtitle").after(el("p",{class:"sub"},el("a",{href:"/history"+location.hash},"Histórico de todas as cotações")));$("subtitle").textContent=subtitle("Trader");await refresh();setInterval(refresh,2000);}catch(e){$("problem").replaceChildren(el("p",{class:"msg"},e.message+". Use o endereço completo impresso pelo servidor."));}})();
+</script>
+</body>
+</html>

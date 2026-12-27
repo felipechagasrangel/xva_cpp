@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Relatório de XVA</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p class="sub" id="subtitle"></p><nav role="tablist" id="nav"></nav></header>
+<main id="main"></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+const DATA = /*DATA*/null;
+const R = DATA.report, P = DATA.path;
+const M = [["dcva","CVA","--s1"],["ddva","DVA","--s2"],["dfva","FVA","--s3"],["dcolva","ColVA","--s4"]];
+
+const waterfall=()=>{const q=R.summary;return cascade([["CVA",q.cva],["− DVA",-q.dva],["+ FCA",q.fca],["− FBA",-q.fba],["+ ColVA",q.colva]],"Total","a deduzir de V(0)");};
+
+// ---- páginas ------------------------------------------------------------------------
+const state={ns:"*",measure:"dcva",gran:null};
+const filters=(...f)=>el("div",{class:"filters"},...f);
+const pick=(label,key,opts,redraw)=>{const s=el("select",{onchange:e=>{state[key]=e.target.value;redraw();}},...opts.map(([v,t])=>{const o=el("option",{value:v},t);if(state[key]===v)o.selected=true;return o;}));return el("label",{},label,s);};
+const valOf=(o,m)=>m==="total"?o.dcva.map?o.dcva.map((v,i)=>v-o.ddva[i]+o.dfva[i]+o.dcolva[i]):o.dcva-o.ddva+o.dfva+o.dcolva:o[m];
+const MS=[...M.map(([k,n])=>[k,n]),["total","Total (CVA − DVA + FVA + ColVA)"]];
+const mColor=m=>m==="total"?css("--ink2"):css(M.find(q=>q[0]===m)[2]);
+const mName=m=>m==="total"?"Total":M.find(q=>q[0]===m)[1];
+const share=(r,x)=>x?nf(1).format(r/x)+"×":"";
+
+function pgResumo(){
+  const s=R.summary,m=R.meta,b=R.validation.timings.find(t=>t.projected),T=(l,v,d,h)=>el("div",{class:"tile"+(h?" hero":"")},el("div",{class:"l"},l),el("div",{class:"v"},v),el("div",{class:"d"},d||""));
+  const se=x=>"erro padrão "+fmt(x);
+  return[el("div",{class:"tiles"},T("Total a deduzir de V(0)",compact(s.total),"CVA − DVA + FVA + ColVA, em R$",true),T("CVA",compact(s.cva),se(s.cva_se)),T("− DVA",compact(-s.dva),se(s.dva_se)),T("BCVA",compact(s.bcva),"CVA − DVA"),
+    T("FVA",compact(s.fva),`FCA ${compact(s.fca)} · FBA ${compact(s.fba)}`),T("ColVA",compact(s.colva),se(s.colva_se)),
+    T("Só XVA",secs(m.seconds_xva),"sem deltas"),T("Híbrido",secs(m.seconds_hybrid),share(m.seconds_hybrid,m.seconds_xva)+" o tempo só do XVA"),
+    b?T("Ganho sobre o bump",nf(0).format(b.seconds/m.seconds_hybrid)+"×","tempo do bump projetado"):null,T("Pico de RAM",nf(0).format(m.ram_bytes/1048576)+" MB","até o híbrido")),
+    el("div",{class:"grid"},card("Do CVA ao total","Cada barra parte de onde a anterior parou",waterfall,[["Parcela","R$"],[["CVA",s.cva],["− DVA",-s.dva],["+ FCA",s.fca],["− FBA",-s.fba],["+ ColVA",s.colva],["Total",s.total]]],{wide:true}),perSet())];
+}
+function perSet(){
+  const ns=R.netting_sets,own=R.meta.funding_scope==="netting_set",fv=n=>own?(R.funding.find(f=>f.id===n.id)||{}).fva:null;
+  const ser=[["CVA","--s1",n=>n.cva],["DVA","--s2",n=>n.dva],...(own?[["FVA","--s3",fv]]:[]),["ColVA","--s4",n=>n.colva]];
+  return card("Por netting set",own?"R$":"R$. O FVA é do portfólio e não se divide por netting set",()=>[legend(ser.map(q=>[q[0],css(q[1])])),bars({w:1100,h:230,cats:ns.map(n=>n.id),series:ser.map(q=>({name:q[0],color:css(q[1]),y:ns.map(q[2])})),unit:"R$"})],
+    [["Netting set",...ser.map(q=>q[0]),"PFE máximo"],ns.map(n=>[n.id,...ser.map(q=>q[2](n)),Math.max(...n.pfe)])],{wide:true});
+}
+function pgExposicao(redraw){
+  const t=R.timeline.t,tp=R.timeline.t_pfe,free=R.without_csa,sel=R.netting_sets.filter(n=>state.ns==="*"||n.id===state.ns),q=nf(1).format(R.meta.pfe_quantile*100)+"%";
+  const out=[];
+  for(const n of sel){const w=free&&free.netting_sets.find(x=>x.id===n.id),gs=R.collateral_groups.filter(g=>g.netting_set===n.id),cards=[];
+    const mk=o=>[{name:"PFE",color:css("--s1"),y:o.pfe,x:tp},{name:"EPE",color:css("--s2"),y:o.epe},{name:"−ENE",color:css("--s3"),y:o.ene.map(v=>-v)}];
+    const both=[mk(n),...(w?[mk(w)]:[])],range=extent(both.flat().map(s=>s.y)),leg=()=>legend([["PFE "+q,css("--s1"),1],["EPE",css("--s2"),1],["−ENE",css("--s3"),1]]);
+    const whole=gs.find(g=>g.name.includes("/ns:")),refs=whole?[{name:"Threshold "+compact(whole.threshold_cpty),v:whole.threshold_cpty}]:[];
+    const tab=o=>[["t (anos)","PFE","EPE","ENE"],t.map((x,i)=>{const j=tp.findIndex(v=>Math.abs(v-x)<1e-6);return[nf(3).format(x),j<0?null:o.pfe[j],o.epe[i],o.ene[i]];})];
+    const desc=gs.length?(whole?"CSA no netting set":(gs.length===1?"1 trade":gs.length+" trades")+" com CSA próprio; o resto sem CSA"):"Sem CSA";
+    cards.push(card(n.id+(w&&gs.length?": com CSA":""),desc,()=>[leg(),lines({x:t,series:both[0],range,refs,unit:"R$"})],tab(n)));
+    if(w&&gs.length)cards.push(card(n.id+": sem CSA","A mesma carteira e os mesmos cenários, na mesma escala",()=>[leg(),lines({x:t,series:both[1],range,unit:"R$"})],tab(w)));
+    out.push(el("div",{class:"grid"},...cards));}
+  const fs=R.meta.funding_scope==="portfolio"?R.funding:R.funding.filter(f=>state.ns==="*"||f.id===state.ns),fr=extent(fs.flatMap(f=>[f.epe,f.ene.map(v=>-v)]));
+  out.push(el("div",{class:"grid"},...fs.map(f=>card("Funding: "+f.id,R.meta.funding_collateral==="csa"?"V − colateral que entra no funding":"V, sem descontar o colateral",()=>[legend([["Captação (EPE)",css("--s2"),1],["−Aplicação (ENE)",css("--s3"),1]]),lines({x:t,range:fr,unit:"R$",series:[{name:"Captação",color:css("--s2"),y:f.epe},{name:"−Aplicação",color:css("--s3"),y:f.ene.map(v=>-v)}],pad:84})],[["t (anos)","Captação","Aplicação"],t.map((x,i)=>[nf(3).format(x),f.epe[i],f.ene[i]])]))));
+  return[filters(pick("Netting set","ns",[["*","Todos"],...R.netting_sets.map(n=>[n.id,n.id])],redraw)),...out,el("p",{class:"note"},"EPE, ENE e funding estão descontados e entram direto nos XVAs. O PFE é o quantil da exposição na data, sem desconto: não compare os níveis das duas medidas. Como quantis não se somam, “Todos” mostra um gráfico por netting set.")];
+}
+const yearly=v=>{const o=[];v.forEach((x,i)=>{const y=Math.floor(i/12);o[y]=(o[y]||0)+x;});return o;};
+function tenor(list,name,what){  // pequenos múltiplos na mesma escala
+  const m=state.measure,ann=state.gran==="y",vals=list.map(c=>{const v=valOf(c,m);return ann?yearly(v):v;}),range=extent(vals),N=vals[0]?.length||0;
+  const cats=[...Array(N)].map((_,i)=>ann?`${i+1}`:`${i+1}`),full=cats.map((c,i)=>ann?`ano ${i+1} (${i} a ${i+1})`:`mês ${i+1} (${nf(2).format(i/12)} a ${nf(2).format((i+1)/12)} anos)`);
+  return el("div",{class:"grid"},...list.map((c,i)=>card(name(c),what(c)+` · soma ${fmt(vals[i].reduce((a,b)=>a+b,0))}`,()=>bars({cats,full,range,unit:ann?"R$ por ano de prazo":"R$ por mês de prazo",series:[{name:mName(m),color:mColor(m),y:vals[i]}]}),
+    [[ann?"Ano":"Mês",...M.map(q=>q[1]),"Total"],cats.map((_,j)=>{const g=k=>(ann?yearly(valOf(c,k)):valOf(c,k))[j];return[full[j],...M.map(q=>g(q[0])),g("total")];})])));
+}
+const spotCard=(list,title,sub)=>{const m=state.measure,ix=[...list].sort((a,b)=>Math.abs(valOf(b,m))-Math.abs(valOf(a,m)));
+  return card(title,sub,()=>bars({w:1100,cats:ix.map(s=>s.name),tilt:ix.length>12,unit:"R$",series:[{name:mName(m),color:mColor(m),y:ix.map(s=>valOf(s,m))}]}),[["Ativo",...M.map(q=>q[1]),"Total"],list.map(s=>[s.name,...M.map(q=>s[q[0]]),valOf(s,"total")])],{wide:true});};
+const mktFilters=redraw=>filters(pick("Medida","measure",MS,redraw),pick("Baldes","gran",[["m","mensais"],["y","anuais"]],redraw));
+function pgDeltas(redraw){const s=R.sensitivities;
+  return[mktFilters(redraw),tenor(s.curves,c=>c.curve_name,c=>c.is_derived?`Spread sobre ${c.base_curve}, por +1 bp`:"Taxa forward, por +1 bp"),s.spots.length?el("div",{class:"grid"},spotCard(s.spots,"Ativos spot","Por +1% relativo no spot, do maior para o menor")):null,
+    el("p",{class:"note"},"Cada balde é um choque só na taxa forward daquele mês. Não é a taxa zero até o prazo: para o delta de um vértice, combine os baldes. O choque na curva-base mantém o spread das derivadas, então inclui o efeito delas.")];}
+function pgVegas(redraw){const v=R.sensitivities.vegas,m=state.measure;
+  const f=v.factors.map(x=>{const o={name:x.factor};for(const[k]of M)o[k]=x[k].reduce((a,b)=>a+b,0);return o;});
+  return[mktFilters(redraw),el("div",{class:"grid"},spotCard(f,"Vega por fator PCA","Por +1% relativo na vol do fator inteiro"),v.spots.length?spotCard(v.spots,"Vega dos ativos spot","Por +1% relativo na vol; o câmbio inclui o ajuste quanto"):null),
+    tenor(v.factors,x=>x.factor,x=>`${x.curve_name}, por distância ao balde, +1% relativo`),R.meta.csa_mode==="mta"&&!R.meta.mta_smooth?el("p",{class:"note"},"Esta rodada tem MTA e mta_smooth = 0: a vega e o delta de CVA, DVA e ColVA ignoram os saltos do colateral. Rode com --mta-smooth 0.1."):null];}
+const bandNames=e=>e.length?[...e.map((x,i)=>`${i?e[i-1]:0}–${x}a`),`>${e.at(-1)}a`]:["todas"];
+function pgSpreads(){
+  const T={cr01:["CR01","Spread de CDS da contraparte"],own_cr01:["Own CR01","Nosso spread de CDS; a parte do DVA é o DVA01"],ftp01:["FTP01","Captação e aplicação juntas"],col_spread01:["ColSpread01","Remuneração do colateral recebido e do entregue"]};
+  return[legend(M.map(q=>[q[1],css(q[2])])),el("div",{class:"grid"},...R.sensitivities.spreads.map(s=>card(T[s.kind][0]+(s.netting_set?" "+s.netting_set:""),T[s.kind][1]+", +1 bp na faixa",()=>bars({cats:bandNames(s.edges),every:1,unit:"R$",series:M.map(q=>({name:q[1],color:css(q[2]),y:s[q[0]]}))}),[["Faixa",...M.map(q=>q[1]),"Total"],bandNames(s.edges).map((b,i)=>[b,...M.map(q=>s[q[0]][i]),valOf(s,"total")[i]])]))),
+    el("p",{class:"note"},R.meta.survival_weighting?"Ponderação first-to-default ligada: o crédito de um lado mexe também nas medidas do outro. As escalas mudam de um gráfico para outro.":"Sem ponderação por sobrevivência: cada spread só mexe na própria medida. As escalas mudam de um gráfico para outro.")];
+}
+function pgValidacao(){
+  const v=R.validation,x=v.timings[0].seconds,out=[card("Tempo e memória","Tempo em vezes o cálculo só do XVA",null,[["Etapa","Tempo","× só XVA","Pico de RAM"],v.timings.map(t=>[t.name+(t.projected?" (projetado)":""),secs(t.seconds),share(t.seconds,x),t.ram_mb==null?"–":nf(0).format(t.ram_mb)+" MB"])],{wide:true})];
+  if(v.bumps.length){const top=[0,1,2,3].map(k=>Math.max(...v.bumps.map(b=>Math.abs(b.bump[k])))),err=(b,r)=>Math.max(...[0,1,2,3].map(k=>top[k]?Math.abs(b.hybrid[k]-r[k])/top[k]:0)),tape=v.bumps.some(b=>b.tape);
+    for(const[k,,]of M.entries()){if(!top[k])continue;out.push(card(`${M[k][1]}: híbrido${tape?" × fita":""} × bump`,"Amostra de fatores, R$",null,[["Fator","Choque","Híbrido",...(tape?["Fita"]:[]),"Bump","Dif. híbrido − bump"],v.bumps.map(b=>[b.factor,b.unit,b.hybrid[k],...(tape?[b.tape[k]]:[]),b.bump[k],sci(Math.abs(b.hybrid[k]-b.bump[k])/top[k])])]));}
+    const w=Math.max(...v.bumps.map(b=>err(b,b.bump))),wt=tape?Math.max(...v.bumps.map(b=>err(b,b.tape))):null;
+    out.push(el("p",{class:"note"},`A diferença é relativa ao maior delta da medida na amostra. Maior diferença: ${sci(w)} contra o bump${tape?`, ${sci(wt)} contra a fita`:""}.`+(R.meta.csa_mode==="mta"?" Com MTA, este bump é pequeno demais para ver os saltos do colateral, então concordar aqui não prova o delta: veja o quadro do MTA.":"")));}
+  if(v.mta.length){const L=[...new Set(v.mta.map(r=>r.mta))],get=(m,k,w)=>v.mta.find(r=>r.mta===m&&r.method===k&&Math.abs(r.w-w)<1e-9),S=[["Bump de 5 bp","--s1","bump",0],["Pathwise, sem correção","--s2","pathwise",0],["Com termo de fronteira (w = 10%)","--s3","boundary",.1]];
+    out.unshift(card("MTA: delta de CVA com e sem o termo de fronteira","Swap de teste, DI paralelo, R$ por bp. O traço é ± 2 erros padrão entre sementes",()=>[legend(S.map(q=>[q[0],css(q[1])])),bars({w:1100,cats:L.map(m=>"MTA "+compact(m)),series:S.map(q=>({name:q[0],color:css(q[1]),y:L.map(m=>get(m,q[2],q[3]).delta),se:L.map(m=>get(m,q[2],q[3]).se)})),unit:"R$/bp"})],
+      [["MTA","Método","w","Delta","Erro padrão"],v.mta.map(r=>[compact(r.mta),r.method,nf(0).format(r.w*100)+"%",r.delta,r.se])],{wide:true}));}
+  return[el("div",{class:"grid"},...out)];
+}
+const ST={settled:"encerrado",before_mpor:"antes do MPOR",off_schedule:"fora do calendário",unchanged:"nada a pedir",blocked_by_mta:"travada pelo MTA",called:"chamada feita"};
+function strip(g,m,t){  // quando houve chamada e quando o MTA travou
+  const W=560,L=62,Rr=74,X=v=>L+v/t.at(-1)*(W-L-Rr),s=sv("svg",{viewBox:`0 0 ${W} 48`});
+  [["called","Feita","--ink"],["blocked_by_mta","MTA","--s4"]].forEach(([k,n,c],r)=>{const y=6+r*20;s.append(sv("text",{x:L-6,y:y+11,"text-anchor":"end"},n),sv("line",{x1:L,x2:W-Rr,y1:y+14,y2:y+14,stroke:css("--grid")}));
+    m.status.forEach((q,i)=>{if(q!==k)return;const b=sv("rect",{x:X(t[i])-1,y,width:2,height:14,fill:css(c)});s.append(b);});
+    s.append(sv("text",{x:W-Rr+6,y:y+11,class:"strong"},String(m.status.filter(q=>q===k).length)));});
+  return s;
+}
+function pgCenario(redraw){
+  const t=P.t,out=[];state.pns??="*";
+  for(const n of P.netting_sets.filter(n=>state.pns==="*"||n.id===state.pns)){
+    const C=n.mtm.map((v,i)=>v-n.exposure[i]),gi=P.collateral_groups.map((g,i)=>[g,P.margin[i]]).filter(([g])=>g.netting_set===n.id),ev=[];
+    const S=[["MtM, V","--s1",n.mtm],["Exposição, V − C","--s2",n.exposure],...(gi.length?[["Colateral, C","--s3",C]]:[])];
+    for(const[g,m]of gi)m.status.forEach((q,i)=>{if(q==="called"||q==="blocked_by_mta"||(q==="settled"&&m.before[i]))ev.push([nf(3).format(t[i]),g.name,q==="settled"?"devolução no vencimento":ST[q],m.v_lag[i],m.required[i],m.before[i],m.after[i]]);});
+    out.push(el("div",{class:"grid"},card(n.id,gi.length?`${gi.length===1?"1 grupo":gi.length+" grupos"} de colateral`:"Sem CSA: a exposição é o próprio MtM",()=>[legend(S.map(q=>[q[0],css(q[1]),1])),lines({x:t,unit:"R$",pad:20,labels:false,series:S.map(q=>({name:q[0],color:css(q[1]),y:q[2],step:q[1]==="--s3"})),extra:i=>gi.map(([g,m])=>["",g.name,ST[m.status[i]]])}),...gi.flatMap(([g,m])=>[el("p",{class:"sub"},`Chamadas de ${g.name}: threshold ${compact(g.threshold_cpty)}, MTA ${compact(g.mta_cpty)}`),strip(g,m,t)])],
+      [["t (anos)","V","V − C","C"],t.map((x,i)=>[nf(3).format(x),n.mtm[i],n.exposure[i],C[i]])]),
+      ev.length?card("Chamadas de margem","V defasado é o MtM em t − MPOR, que define o exigido",null,[["t (anos)","Grupo","O que houve","V defasado","Exigido","Saldo antes","Saldo depois"],ev]):gi.length?card("Chamadas de margem","O exigido nunca passou do threshold neste cenário: nenhuma chamada",null,[["Grupo","Threshold","MTA"],gi.map(([g])=>[g.name,compact(g.threshold_cpty),compact(g.mta_cpty)])]):null));}
+  const tn=P.t_node,cards=[card("Numerário, ln B(t)","Soma da taxa curta ao longo do cenário",()=>lines({x:tn,h:190,pad:20,labels:false,series:[{name:"ln B",color:css("--s1"),y:P.log_b}],val:v=>nf(4).format(v)}),[["t (anos)","ln B"],tn.map((x,i)=>[nf(3).format(x),nf(5).format(P.log_b[i])])])];
+  for(const s of P.spots)cards.push(card(s.name,"Nível do ativo",()=>lines({x:tn,h:190,pad:20,labels:false,free:true,series:[{name:s.name,color:css("--s1"),y:s.values}]}),[["t (anos)",s.name],tn.map((x,i)=>[nf(3).format(x),s.values[i]])]));
+  const other=R&&describe(R)!==describe(P);
+  return[other?el("p",{class:"note"},"Este cenário vem de outra rodada: a configuração acima é a dele e difere da do relatório."):null,el("div",{class:"tiles"},...[["Cenário",String(P.scenario)],["CVA",compact(P.cva)],["DVA",compact(P.dva)],["FVA",compact(P.fva)],["ColVA",compact(P.colva)]].map(([l,v],i)=>el("div",{class:"tile"},el("div",{class:"l"},l),el("div",{class:"v"},v),el("div",{class:"d"},i?"contribuição do cenário":(P.meta.grid==="daily"?"grade diária":"grade mensal")+", semente "+P.meta.seed)))),
+    filters(pick("Netting set","pns",[["*","Todos"],...P.netting_sets.map(n=>[n.id,n.id])],redraw)),...out,el("div",{class:"grid"},...cards)];
+}
+
+const pages=[];
+if(R){state.gran=R.sensitivities.curves.some(c=>c.tenors.length>72)?"y":"m";
+  pages.push(["resumo","Resumo",pgResumo],["exposicao","Exposição",pgExposicao],["deltas","Deltas",pgDeltas]);
+  if(R.sensitivities.vegas)pages.push(["vegas","Vegas",pgVegas]);
+  pages.push(["spreads","Crédito e funding",pgSpreads],["validacao","Validação",pgValidacao]);}
+if(P)pages.push(["cenario","Cenário "+P.scenario,pgCenario]);
+function describe(D){const m=D.meta,c={none:"sem CSA",threshold:"CSA com threshold",mta:"CSA com threshold e MTA"}[m.csa_mode];
+  return[nf(m.years%1?1:0).format(m.years)+" anos",m.grid==="daily"?"grade diária":"grade mensal",nf(0).format(m.n_paths)+" cenários"+(m.antithetic?" (antithetic)":""),m.n_trades+" trades",c,m.csa_mode!=="none"?(m.funding_collateral==="csa"?"FVA com colateral"+(m.rehypothecation?" e reuso":", sem reuso"):"FVA sem colateral"):null,m.mta_smooth?"mta_smooth "+nf(0).format(m.mta_smooth*100)+"%":null,"semente "+m.seed].filter(Boolean).join(" · ");}
+const nav=document.getElementById("nav"),main=document.getElementById("main");
+function go(id){const p=pages.find(q=>q[0]===id)||pages[0],one=p[0]==="cenario";hideTip();
+  document.getElementById("title").textContent=one?"Cenário "+P.scenario:"Relatório de XVA";document.getElementById("subtitle").textContent=describe(one?P:R);
+  nav.replaceChildren(...pages.map(q=>el("button",{type:"button",role:"tab","aria-selected":String(q===p),onclick:()=>{location.hash=q[0];}},q[1])));
+  const draw=()=>{hideTip();main.replaceChildren(...p[2](draw).filter(Boolean));};draw();}
+addEventListener("hashchange",()=>go(location.hash.slice(1)));go(location.hash.slice(1));
+</script>
+</body>
+</html>

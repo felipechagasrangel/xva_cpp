@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>XVA</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<header><h1>XVA</h1><p class="sub" id="subtitle"></p></header>
+<main style="padding-top:16px" id="main"></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+const DATA = /*DATA*/null;
+const main=document.getElementById("main"),say=t=>main.replaceChildren(el("p",{class:"msg"},t));
+if(DATA.enter){  // sem sessão: a chave do endereço vira cookie e a página recarrega
+  const k=new URLSearchParams(location.hash.slice(1)).get("k");
+  history.replaceState(null,"","/");
+  addEventListener("hashchange",()=>location.reload());  // endereço certo colado nesta mesma aba
+  if(!k)say("Abra pelo endereço completo que o terminal mostrou.");
+  else fetch("/session",{method:"POST",headers:{"X-Key":k}}).then(r=>r.ok?location.reload():say("Esta chave não vale mais: o servidor foi reiniciado. Use o endereço que o terminal mostra agora."),()=>say("O servidor não respondeu."));
+}else{
+  document.getElementById("subtitle").textContent=DATA.subtitle;
+  for(const g of DATA.groups)main.append(el("h2",{style:"margin:18px 0 8px"},g.title),el("div",{class:"tools"},...g.items.map(i=>
+    el(i.href?"a":"div",i.href?{class:"tool",href:i.href}:{class:"tool off"},el("strong",{},i.name),el("p",{},i.what),i.state?el("p",{class:"state"},i.state):null))));
+}
+</script>
+</body>
+</html>

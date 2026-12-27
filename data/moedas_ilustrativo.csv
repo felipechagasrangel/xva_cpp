@@ -1,0 +1,22 @@
+# ILUSTRATIVO: spots, termos, vols e correlacoes INVENTADOS, nao sao cotacoes reais.
+# Uma fonte de curva por moeda: forward (BRL por moeda), usd_forward (moeda por USD) ou over_usd (premissa).
+# Colunas explicadas em include/qf/xasset/currency.hpp
+moeda,item,chave,valor
+EUR,spot,,6.60
+EUR,forward,0.25,6.76
+EUR,forward,0.5,6.93
+EUR,forward,1,7.28
+EUR,forward,2,8.00
+EUR,vol,,0.125
+EUR,corr,USDBRL,0.80
+MXN,usd_spot,,18.40
+MXN,usd_forward,0.25,18.58
+MXN,usd_forward,1,19.10
+MXN,usd_forward,3,20.50
+MXN,usd_forward,5,22.00
+MXN,vol,,0.14
+MXN,corr,USDBRL,0.45
+CLP,usd_spot,,930
+CLP,over_usd,,0.010
+CLP,vol,,0.15
+CLP,corr,USDBRL,0.55

@@ -1,0 +1,57 @@
+// Commodity na tela do Sales. Chamado por test_commodity.py:  node tests/commodity_form.js pagina.html universo.json
+"use strict";
+const {ctx, vm, checks, sent, check, open} = require("./dom.js");
+const buttons = f => f.root.all(n => n.tag === "button" && n.visible).map(n => n.textContent), words = f => f.root.all(n => n.tag === "p" && n.visible).map(n => n.textContent).join(" ");
+async function start(kind) {
+  const f = open();
+  await f.click("Cliente novo"), await f.set("Seu nome", "Vendas 1"), await f.set("Rating", "A"), await f.click(kind);
+  return f;
+}
+(async () => {
+  let f = await start("Termo e NDF de commodity");
+  check(f.get("Commodity").options.map(o => o.textContent).join() === "Petróleo Brent,Cobre,Soja" && f.get("Produto").options.map(o => o.textContent).every(t => t.includes("Petróleo Brent")) && !f.labels().some(l => /Notional|Moeda/.test(l)), "tela: escolhe a commodity, e os produtos levam o nome dela; sem notional nem moeda");
+  check(f.labels().includes("Quantidade (barris)") && f.labels().includes("Strike (R$ por barril)") && /US\$ 80,0000 por barril/.test(words(f)), "tela: quantidade e strike na unidade da commodity, com o preço de hoje");
+  check(f.labels().includes("Câmbio") && !f.labels().some(l => /Conversão|Câmbio fixo/.test(l)), "tela: pergunta o câmbio do contrato; conversão e câmbio fixo só quando valem");
+  await f.set("Produto", "ndf_cmd_asian"), await f.set("Câmbio", "cmdus");
+  check(f.labels().includes("Strike (US$ por barril)") && f.labels().includes("Dias da média"), "tela: strike em US$ e dias da média");
+  await f.set("Quantidade", "10.000");
+  check(/Notional de R\$ 4,3\d mi/.test(words(f)), "tela: mostra o notional em reais");
+  await f.set("Commodity", "COBREBRL");
+  check(f.labels().includes("Quantidade (toneladas)") && f.labels().includes("Strike (US$ por tonelada)") && f.get("Produto").value === "ndf_cmd_asian" && f.get("Câmbio").value === "cmdus", "tela: trocar a commodity troca a unidade e mantém o produto");
+  await f.set("Prazo", "756");
+  check(/cotada até 2,0 anos.*extrapolado/.test(words(f)), "tela: avisa quando o prazo passa do último futuro");
+  await f.set("Prazo", "252"), await f.set("Quantidade", "100"), await f.set("Strike", "9300,5");
+  let r = await f.send();
+  sent.asian_usd = r.body;
+  const t = r.body?.trades[0] || {};
+  check(!("fixed_fx" in t) && t.product === "ndf_cmdus_asian" && t.pair === "COBREBRL" && t.quantity === 100 && !("notional" in t) && t.level === 9300.5 && t.average_days === 21 && t.maturity_days === 252, "tela envia: quantidade, commodity, strike e média");
+  f = await start("Termo e NDF de commodity");
+  r = await f.send();
+  check(!r.body && /Preencha a quantidade/.test(r.error), "tela: sem quantidade, avisa e nada é enviado");
+  f = await start("Opção de commodity");
+  await f.set("Quantidade", "1.000"), await f.set("Produto", "call_cmd_asian"), await f.set("Câmbio", "cmdus");
+  check(!f.get("Conversão da média").disabled && f.get("Conversão da média").value === "", "tela: opção sobre a média com strike em US$ aceita as duas conversões");
+  r = await f.send();
+  check(r.body?.trades[0].product === "call_cmdus_asian", "tela envia: opção sobre a média com a PTAX de cada dia");
+  await f.set("Conversão da média", "_last");
+  r = await f.send(), sent.last = r.body;
+  check(r.body?.trades[0].product === "call_cmdus_asian_last", "tela envia: média convertida pela PTAX final");
+  f = await start("Opção de commodity");
+  await f.set("Quantidade", "1.000"), await f.set("Câmbio", "cmdq");
+  check(f.labels().includes("Câmbio fixo (R$ por US$)") && f.labels().includes("Strike (US$ por barril)"), "tela: o quanto pede o câmbio fixo");
+  await f.set("Câmbio fixo", "5,75");
+  r = await f.send(), sent.quanto = r.body;
+  check(r.body?.trades[0].product === "call_cmdq" && r.body.trades[0].fixed_fx === 5.75, "tela envia: quanto com o câmbio do contrato");
+  f = await start("Opção de commodity");
+  await f.set("Quantidade", "50.000"), await f.set("Commodity", "SOJABRL"), await f.set("Produto", "put_cmd"), await f.set("Nós", "-1");
+  await f.click("+ Incluir outra operação"), await f.click("NDF de câmbio");
+  r = await f.send(), sent.mix = r.body;
+  check(r.body?.trades.length === 2 && r.body.trades[0].pair === "SOJABRL" && r.body.trades[0].level === null && r.body.trades[1].notional === 2e7 && !("quantity" in r.body.trades[1]), "tela envia: opção de commodity junto com NDF de câmbio");
+  const js = x => vm.runInContext(x, ctx);
+  check(js(`["barril","bushel","tonelada","saca","onça","libra"].map(u=>plural(u,2)).join()`) === "barris,busheis,toneladas,sacas,onças,libras" && js(`plural("barril",1)`) === "barril", "texto: plural das unidades");
+  check(js(`level("ndf_cmdus",74.5)`) === "US$ 74,5000" && js(`level("call_cmdq",74.5)`) === "US$ 74,5000" && js(`level("call_cmd",430)`) === "R$ 430,0000" && js(`prod("ndf_cmd","XPTOBRL")`) === "Termo de XPTO, strike em R$" && js(`prod("put_cmdq_asian","XPTOBRL")`) === "Put asiática quanto de XPTO, strike em US$" && js(`prod("ndf_usd","MXNBRL")`) === "NDF MXN", "texto: moeda do strike; commodity que saiu do arquivo ainda aparece pelo código");
+  js("U.commodities=[]");
+  f = open();
+  check(!buttons(f).some(t => /commodity/i.test(t)) && buttons(f).some(t => /NDF de câmbio/.test(t)), "tela: servidor sem commodities não oferece os produtos");
+  process.stdout.write(JSON.stringify({checks, sent}));
+})().catch(e => { process.stderr.write(String(e.stack)); process.exit(1); });

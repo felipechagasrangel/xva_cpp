@@ -1,0 +1,30 @@
+# ILUSTRATIVO: spreads inventados para exercitar o codigo, NAO sao cotacoes reais.
+# Troque pelos spreads da mesa / risco de credito.
+#
+# kind: ZERO    = spread zero de titulo (debenture/bond) sobre o livre de risco, em bp
+#       CDS     = spread par de CDS, em bp (bootstrap com a curva DI)
+#       FUNDING = spread de captacao (ou aplicacao) sobre o CDI por prazo, em bp
+# recovery: taxa de recuperacao (ignorada em FUNDING)
+name,kind,recovery,tenor,spread_bp
+CORP_A,ZERO,0.40,1,120
+CORP_A,ZERO,0.40,2,150
+CORP_A,ZERO,0.40,3,175
+CORP_A,ZERO,0.40,5,210
+CORP_A,ZERO,0.40,10,250
+BANK_CDS,CDS,0.40,1,90
+BANK_CDS,CDS,0.40,2,110
+BANK_CDS,CDS,0.40,3,130
+BANK_CDS,CDS,0.40,5,160
+BANK_CDS,CDS,0.40,10,190
+OWN,ZERO,0.40,1,60
+OWN,ZERO,0.40,2,70
+OWN,ZERO,0.40,3,80
+OWN,ZERO,0.40,5,95
+OWN,ZERO,0.40,10,115
+FUND_BORROW,FUNDING,0,1,50
+FUND_BORROW,FUNDING,0,2,60
+FUND_BORROW,FUNDING,0,3,70
+FUND_BORROW,FUNDING,0,5,85
+FUND_BORROW,FUNDING,0,10,100
+FUND_LEND,FUNDING,0,1,0
+FUND_LEND,FUNDING,0,10,0

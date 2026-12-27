@@ -1,0 +1,20 @@
+# VOLS IMPLICITAS ILUSTRATIVAS: NAO SAO COTACOES REAIS.
+# Nao ha fonte publica gratuita de vol implicita de opcoes de DI/IDI ou de dolar.
+# Substitua estas linhas pelas vols da mesa (mesmo formato).
+#
+# type = RATE: vol NORMAL ATM (unidade de taxa continua por ano; 0.0200 = 200 bp)
+#              de um caplet / opcao de IDI que vence em `expiry` sobre a taxa forward
+#              de `expiry` a `expiry + tenor` (anos).
+# type = SPOT: vol LOGNORMAL (Black) ATM-forward com vencimento `expiry` (anos);
+#              tenor fica vazio.
+type,factor,expiry,tenor,vol
+RATE,DI,0.5,0.25,0.0230
+RATE,DI,1,0.25,0.0215
+RATE,DI,2,0.25,0.0195
+RATE,DI,3,0.25,0.0180
+RATE,DI,5,0.25,0.0160
+SPOT,USDBRL,0.25,,0.140
+SPOT,USDBRL,0.5,,0.145
+SPOT,USDBRL,1,,0.150
+SPOT,USDBRL,2,,0.158
+SPOT,USDBRL,3,,0.165

@@ -1,0 +1,19 @@
+build/
+out/
+.vs/
+.vscode/
+*.user
+# local: specs, planilhas de referencia e dados que nao sao redistribuidos (README, Dados)
+.claude/
+data/raw/
+data/b3_vertices_*.csv
+data/mercado_*.txt
+tests/test_xva_ref.cpp
+tools/xva_test_convert.py
+docs/arquitetura/reconciliacao_t0.md
+__pycache__/
+*.pyc
+# código gerado pelo protoc
+*.pb.h
+*.pb.cc
+*_pb2.py

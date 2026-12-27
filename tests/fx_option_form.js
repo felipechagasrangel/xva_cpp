@@ -1,0 +1,52 @@
+// Opcoes de cambio na tela do Sales. Chamado por test_fx_options.py:  node tests/fx_option_form.js pagina.html universo.json
+"use strict";
+const {ctx, vm, checks, sent, check, open} = require("./dom.js");
+async function start() {
+  const f = open();
+  await f.click("Cliente novo"), await f.set("Seu nome", "Vendas 1"), await f.set("Rating", "A"), await f.click("Opção de câmbio");
+  return f;
+}
+(async () => {
+  let f = await start();
+  check(f.get("Produto").value === "call_usd" && f.labels().includes("Strike") && !f.labels().some(l => /Strike (maior|menor|da)|Dias da média/.test(l)), "tela: abre na europeia, com um strike só");
+  await f.set("Produto", "collar_usd");
+  check(f.labels().includes("Strike da put") && f.labels().includes("Strike da call"), "tela: o collar pede os dois strikes");
+  let r = await f.send();
+  check(!r.body && /pelo menos um strike/.test(r.error), "tela: collar sem strike nenhum avisa e não envia");
+  await f.set("Strike da put", "5,50");
+  r = await f.send();
+  sent.collar = r.body;
+  let t = r.body?.trades[0] || {};
+  check(t.product === "collar_usd" && t.level === 5.5 && !("level2" in t), "tela envia: collar de custo zero, só com o strike da put");
+  await f.set("Produto", "call_spread_usd");
+  check(f.labels().includes("Strike menor") && f.labels().includes("Strike maior") && f.get("Strike menor").value === "", "tela: o spread pede menor e maior, e apaga os do collar");
+  await f.set("Strike menor", "5,9");
+  r = await f.send();
+  check(!r.body && /strike maior/.test(r.error), "tela: spread com um strike só avisa e não envia");
+  await f.set("Strike maior", "6,4");
+  r = await f.send(), sent.spread = r.body, t = r.body?.trades[0] || {};
+  check(t.level === 5.9 && t.level2 === 6.4, "tela envia: call spread com os dois strikes");
+  await f.set("Produto", "digital_put_usd");
+  check(f.labels().includes("Valor pago (R$)") && !f.labels().some(l => /Notional|Strike maior/.test(l)), "tela: na digital, o valor é o que se paga");
+  await f.set("Valor pago", "1.000.000");
+  r = await f.send(), sent.digital = r.body, t = r.body?.trades[0] || {};
+  check(t.product === "digital_put_usd" && t.notional === 1e6 && t.level === null && !("level2" in t), "tela envia: digital com o strike à vista");
+  check(!f.labels().some(l => /Barreira/.test(l)), "tela: fora do knock-in e do knock-out, nada de barreira");
+  await f.set("Produto", "call_out_usd");
+  await f.set("Strike", "6,4");
+  r = await f.send();
+  check(!r.body && /barreira/i.test(r.error), "tela: knock-out sem barreira avisa e não envia");
+  await f.set("Barreira", "5,1"), await f.set("Barreira vale", "daily"), await f.set("Notional", "20.000.000");
+  r = await f.send(), sent.barrier = r.body, t = r.body?.trades[0] || {};
+  check(t.product === "call_out_usd" && t.level === 6.4 && t.barrier === 5.1 && t.monitoring === "daily", "tela envia: knock-out com strike, barreira e observação");
+  await f.set("Produto", "lookback_put_usd_float");
+  check(f.labels().includes("Câmbio observado") && !f.labels().some(l => /^(Strike|Barreira)/.test(l)), "tela: a lookback flutuante não pede strike nem barreira");
+  await f.set("Câmbio observado", "daily");
+  r = await f.send(), sent.lookback = r.body, t = r.body?.trades[0] || {};
+  check(t.product === "lookback_put_usd_float" && t.level === null && t.monitoring === "daily" && !("barrier" in t), "tela envia: lookback de strike flutuante, no fixing diário");
+  const js = x => vm.runInContext(x, ctx);
+  check(js(`sideName("collar_usd",1)`) === "compra a call, vende a put" && js(`prod("collar_usd","MXNBRL")`) === "Collar MXN" && js(`tradeRows({trades:[{product:"collar_usd"}]},[{product:"Collar USD",side:1,notional:1e6,maturity:1,level:5.5,level2:6.25}])[0][4]`) === "5,5000 e 6,2500", "texto: lado do collar, moeda e os dois strikes");
+  check(js(`touchChance({survival:.38})`) === "62%" && js(`tradeRows({trades:[{product:"call_out_usd"}]},[{product:"Call knock-out USD",side:1,notional:1e6,maturity:1,level:6.4,barrier:5.1,monitoring:"daily"}])[0][4]`) === "6,4000, barreira 5,1000 (fixing diário)", "texto: chance de tocar em %, barreira e observação");
+  check(js(`tradeRows({trades:[{product:"lookback_call_usd_float"}]},[{product:"x",side:1,notional:1e6,maturity:1,level:0,monitoring:"continuous"}])[0][4]`) === "o mínimo (contínua)", "texto: strike da lookback flutuante");
+  process.stdout.write(JSON.stringify({checks, sent}));
+})().catch(e => { process.stderr.write(String(e.stack)); process.exit(1); });

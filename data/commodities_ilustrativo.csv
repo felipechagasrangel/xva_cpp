@@ -1,0 +1,32 @@
+# ILUSTRATIVO: precos, futuros, vols e correlacoes INVENTADOS, nao sao cotacoes reais.
+# Precos em US$ por unidade. Colunas explicadas em include/qf/xasset/commodity.hpp
+commodity,item,chave,valor
+BRENT,name,,Petróleo Brent
+BRENT,unit,,barril
+BRENT,spot_usd,,80
+BRENT,future,0.25,79
+BRENT,future,0.5,78
+BRENT,future,1,76
+BRENT,future,2,73
+BRENT,future,3,71
+BRENT,vol,,0.34
+BRENT,vol_hist,,0.38
+BRENT,corr,USDBRL,-0.30
+SOJA,name,,Soja
+SOJA,unit,,bushel
+SOJA,spot_usd,,10
+SOJA,future,0.5,10.2
+SOJA,future,1,10.3
+SOJA,future,2,10.4
+SOJA,vol,,0.20
+SOJA,corr,USDBRL,-0.20
+SOJA,corr,BRENT,0.25
+COBRE,name,,Cobre
+COBRE,unit,,tonelada
+COBRE,spot_usd,,9000
+COBRE,future,0.25,9060
+COBRE,future,1,9200
+COBRE,future,2,9350
+COBRE,vol,,0.24
+COBRE,corr,USDBRL,-0.35
+COBRE,corr,BRENT,0.35

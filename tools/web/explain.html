@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Explain diário de XVA</title>
+<style>/*CSS*/</style>
+</head>
+<body>
+<header><h1 id="title"></h1><p class="sub" id="subtitle"></p><nav role="tablist" id="nav"></nav></header>
+<main id="main"></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+const DATA = /*DATA*/null;
+const M=[["cva","CVA"],["dva","DVA"],["fva","FVA"],["colva","ColVA"]],D=DATA.dates.filter(d=>Object.keys(DATA.data[d].books).length);
+const E=[["time","Tempo"],["fixing","Fixing oficial"],["delta","Curvas e ativos"],["vol","Vols"],["pd","PD"],["rating","Rating"],["own_credit","Nosso crédito"],["funding","Funding"],["exits","Saídas"],["entries","Entradas"],["other","CSA e aditivos"]];
+const G=[["Mercado","--s1",["delta","vol"]],["Posição","--s2",["exits","entries","other"]],["PD e rating","--s3",["pd","rating"]],["Demais","--s4",["time","fixing","own_credit","funding"]]];
+const SC={delta:["Curvas e ativos",["delta"]],market:["Curvas, ativos e vols",["delta","vol"]],all:["Mercado, crédito e funding",["delta","vol","pd","rating","own_credit","funding"]]};
+const EV={new:"trade novo",terminated:"trade encerrado",matured:"trade venceu",rating:"rating mudou",csa:"CSA mudou",new_set:"netting set novo",closed_set:"netting set encerrado"};
+const state={date:D.at(-1),book:DATA.books[0],measure:"total",ns:"*",tab:"mesa",scope:"market",hedge:"spot"};
+for(const kv of location.hash.slice(1).split("&")){const[k,v]=kv.split("=").map(decodeURIComponent);if(k in state&&v)state[k]=v;}
+const save=()=>history.replaceState(null,"","#"+Object.entries(state).map(kv=>kv.map(encodeURIComponent).join("=")).join("&"));
+const val=a=>!a?0:state.measure==="total"?a[0]-a[1]+a[2]+a[3]:a[M.findIndex(q=>q[0]===state.measure)]||0;
+const mName=()=>state.measure==="total"?"Total":M.find(q=>q[0]===state.measure)[1],sum=(a,f)=>a.reduce((x,y)=>x+f(y),0);
+const bookOf=(b,d=state.date)=>DATA.data[d].books[b],rowsOf=(b,d=state.date,ns="*")=>(bookOf(b,d)?.rows||[]).filter(r=>ns==="*"||r[0]===ns);
+const eff=(rows,list)=>sum(rows.filter(r=>list.includes(r[1])),r=>val(r[3])),lvl=(b,k,d,ns="*")=>sum(Object.entries(bookOf(b,d)?.[k]||{}).filter(e=>ns==="*"||e[0]===ns),e=>val(e[1]));
+const signed=x=>(x>0?"+":"")+compact(x),before=()=>DATA.dates[DATA.dates.indexOf(state.date)-1];
+const select=(label,key,opts)=>{const s=el("select",{onchange:e=>{state[key]=e.target.value;if(key==="book")state.ns="*";draw();}},...opts.map(([v,t])=>{const o=el("option",{value:v},t);if(state[key]===v)o.selected=true;return o;}));return el("label",{},label,s);};
+const tile=(l,v,d,h)=>el("div",{class:"tile"+(h?" hero":"")},el("div",{class:"l"},l),el("div",{class:"v"},v),el("div",{class:"d"},d||""));
+const box=(title,sub,...kids)=>el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},title),sub?el("p",{class:"sub"},sub):null)),...kids);
+const effCols=[...E.map(q=>({name:q[1],get:r=>eff(r.rows,[q[0]])}))];
+const SIGN="Valor positivo: o ajuste aumentou e o resultado piorou.";
+
+function todas(){
+  const B=DATA.books.filter(b=>bookOf(b)),rows=B.map(b=>({name:b,rows:rowsOf(b),a:lvl(b,"prev"),z:lvl(b,"now"),pick:()=>{state.book=b;state.ns="*";state.tab="carteira";draw();}}));
+  rows.push({name:"Todas",total:true,rows:rows.flatMap(r=>r.rows),a:sum(rows,r=>r.a),z:sum(rows,r=>r.z)});const T=rows.at(-1);
+  return[el("div",{class:"tiles"},tile("Variação do dia, "+mName(),signed(T.z-T.a),`de ${compact(T.a)} para ${compact(T.z)}`,true),...G.map(g=>tile(g[0],signed(eff(T.rows,g[2])),g[2].map(k=>E.find(e=>e[0]===k)[1]).join(", ")))),
+    el("div",{class:"grid"},box("Todas as carteiras: de "+dm(before())+" para "+dm(state.date),"R$. "+SIGN+" Clique na carteira para abrir. A cor compara todos os efeitos",matrix("Carteira",rows,[{name:dm(before()),plain:1,get:r=>r.a},...effCols,{name:dm(state.date),plain:1,get:r=>r.z},{name:"Variação",plain:1,get:r=>r.z-r.a}],{scale:"all"})),
+      card("O que moveu cada carteira","R$",()=>[legend(G.map(g=>[g[0],css(g[1])])),bars({w:1100,cats:B,every:1,unit:"R$",series:G.map(g=>({name:g[0],color:css(g[1]),y:B.map(b=>eff(rowsOf(b),g[2]))}))})],[["Carteira",...G.map(g=>g[0])],B.map(b=>[b,...G.map(g=>eff(rowsOf(b),g[2]))])],{wide:true}),
+      eventos(B))];
+}
+function eventos(books){const ev=books.flatMap(b=>(bookOf(b)?.events||[]).filter(e=>state.ns==="*"||state.tab==="todas"||e[0]===state.ns).map(e=>[EV[e[1]]||e[1],b,e[0],e[2],eff(rowsOf(b).filter(r=>r[0]===e[0]),{rating:["rating"],csa:["other"],terminated:["exits"],closed_set:["exits"],new:["entries"],new_set:["entries"]}[e[1]]||[])||null]));
+  return ev.length?card("Eventos do dia","O efeito é o do netting set inteiro: dois trades novos no mesmo netting set repetem o valor",null,[["Evento","Carteira","Netting set","Detalhe","Efeito em "+mName()+" (R$)"],ev],{wide:true}):card("Eventos do dia","Nenhum trade, rating ou CSA mudou",null,[["Evento"],[]],{wide:true});}
+function carteira(){
+  const r=rowsOf(state.book,state.date,state.ns),a=lvl(state.book,"prev",state.date,state.ns),z=lvl(state.book,"now",state.date,state.ns),ids=[...new Set(rowsOf(state.book).map(q=>q[0]))];
+  const rows=ids.map(id=>({name:id,rows:rowsOf(state.book,state.date,id),a:lvl(state.book,"prev",state.date,id),z:lvl(state.book,"now",state.date,id),pick:()=>{state.ns=state.ns===id?"*":id;draw();}})).sort((p,q)=>Math.abs(q.z-q.a)-Math.abs(p.z-p.a));
+  rows.push({name:"Carteira",total:true,rows:rowsOf(state.book),a:lvl(state.book,"prev"),z:lvl(state.book,"now")});
+  const fs=[...new Set(r.filter(q=>q[1]==="delta").map(q=>q[2]))];
+  return[el("div",{class:"tiles"},tile("Variação do dia, "+mName(),signed(z-a),`de ${compact(a)} para ${compact(z)}`,true),...G.map(g=>tile(g[0],signed(eff(r,g[2])),z-a?nf(0).format(100*eff(r,g[2])/(z-a))+"% da variação":""))),
+    el("p",{class:"sub"},"Níveis e sensibilidades do dia em ",el("a",{href:`carteira.html${location.search}#date=${state.date}&book=${state.book}&measure=${state.measure}`},state.book),"."),
+    el("div",{class:"grid"},card("De "+dm(before())+" para "+dm(state.date),"Cada barra parte de onde a anterior parou, na ordem em que os dados foram trocados",()=>cascade(E.map(q=>[q[1],eff(r,[q[0]])]),"Variação","variação do dia"),[["Efeito","R$"],[...E.map(q=>[q[1],eff(r,[q[0]])]),["Variação",z-a]]],{wide:true}),
+      box("Qual netting set gerou o movimento","Do que mais variou para o que menos variou. Clique para filtrar",matrix("Netting set",rows,[...effCols,{name:"Variação",plain:1,get:q=>q.z-q.a}],{scale:"all"})),
+      card("Curvas e ativos, abertos por fator","R$, na ordem em que andaram",()=>[legend([["Aumentou",css("--pos")],["Reduziu",css("--neg")]]),bars({w:fs.length>7?1100:undefined,cats:fs,every:1,unit:"R$",series:[{name:"Efeito",color:v=>css(v>0?"--pos":"--neg"),y:fs.map(f=>sum(r.filter(q=>q[1]==="delta"&&q[2]===f),q=>val(q[3])))}]})],[["Fator","R$"],fs.map(f=>[f,sum(r.filter(q=>q[1]==="delta"&&q[2]===f),q=>val(q[3]))])],{wide:fs.length>7}),
+      mercado(),eventos([state.book])),el("p",{class:"note"},SIGN+" A posição entra por último, com o mercado de hoje, para que o efeito de mercado seja medido na carteira de ontem, a mesma do hedge. “Fixing oficial” é a PTAX e o preço da bolsa no lugar do spot do fechamento. “CSA e aditivos” é o que sobra até o número oficial: num dia sem evento, tem de ser zero.")];
+}
+function mercado(){
+  const m=DATA.data[state.date].market,T=DATA.tenors,c=[...new Set(m.filter(r=>r[0]==="curve").map(r=>r[1]))],g=(k,f,b=0)=>m.find(r=>r[0]===k&&r[1]===f&&r[2]===b)?.[3]??null,F=[...new Set(m.filter(r=>r[0]==="future").map(r=>r[1]))],goods=F.map(f=>f.replace(/ curva$/,"")),vol=f=>g("spot_vol",goods.includes(f)?f+"BRL":f);
+  const curves=(L,k)=>[legend(L.map((f,i)=>[f,css("--s"+(i%4+1))])),bars({w:F.length?1100:undefined,cats:T,every:1,unit:"bp",series:L.map((f,i)=>({name:f,color:css("--s"+(i%4+1)),y:T.map((_,j)=>g(k,f,j)||0)}))})];
+  return card("O que andou no mercado","Curvas: bp nos forwards, média da faixa, já descontada a passagem do tempo",()=>[...curves(c,"curve"),...(F.length?[el("p",{class:"sub"},"Curva futura das commodities: bp ao ano na inclinação. O preço delas é em US$; a vol é a do preço em reais"),...curves(F,"future")]:[]),
+    table(["Ativo","Preço (%)","Vol (pontos)"],m.filter(r=>r[0]==="spot").map(r=>[r[1],nf(2).format(r[3]),vol(r[1])==null?"–":nf(2).format(vol(r[1]))]))],[["Fator","Faixa","Variação"],m.map(r=>[r[1],r[0]==="curve"||r[0]==="future"?T[r[2]]:r[0]==="vol"?"vol, % relativa":r[0]==="spot"?"preço, %":r[0]==="spot_vol"?"vol, pontos":"faixa "+(r[2]+1)+", bp",nf(3).format(r[3])])],{wide:F.length>0});
+}
+// ---- arquivos do dia: standard (D-1 e D), market, pd e pos. Cada um troca um grupo, sempre a partir de uma rodada cheia
+const HD={dv01:["DV01 (curvas)",[5]],spot:["DV01, câmbio, ativos e commodities",[5,6]],vega:["DV01, câmbio, ativos, commodities e vols",[5,6,7]],all:["Tudo, com funding",[5,6,7,8]]},TC=[["explain_market","--s1","m"],["explain_pd","--s2","pd"],["explain_pos","--s3","pos"],["cross","--s4","x"]];
+function terms(b,d=state.date,ns="*"){
+  const F=(bookOf(b,d)?.files||[]).filter(r=>ns==="*"||r[0]===ns);if(!F.length)return null;
+  const f=k=>sum(F,r=>state.measure==="total"?(r[1]==="dva"?-1:1)*r[2+k]:r[1]===state.measure?r[2+k]:0),h=sum(HD[state.hedge][1],f);
+  const a=f(0),z=f(4),t={a,market:f(1),pdf:f(2),posf:f(3),z,delta:z-a,m:f(1)-a,pd:f(2)-a,pos:z-f(3),h};t.x=t.delta-(t.m+t.pd+t.pos);t.s=t.m-h;t.time=eff(rowsOf(b,d,ns),["time"]);return t;}
+const zeroT=()=>({a:0,market:0,pdf:0,posf:0,z:0,delta:0,m:0,pd:0,pos:0,h:0,x:0,s:0,time:0}),addT=L=>L.reduce((o,t)=>{for(const k in o)o[k]+=t[k];return o;},zeroT());
+function mesa(){
+  const B=DATA.books.filter(b=>terms(b)),b=state.book,t=terms(b,state.date,state.ns);
+  if(!t)return[el("p",{class:"note"},"Esta rodada foi gravada antes dos arquivos market, pd e pos. Rode o dia de novo para vê-los.")];
+  const cols=[{name:"standard "+dm(before()),plain:1,get:r=>r.t.a},...TC.map(q=>({name:q[0],get:r=>r.t[q[2]]})),{name:"standard "+dm(state.date),plain:1,get:r=>r.t.z},{name:"delta",plain:1,get:r=>r.t.delta},{name:"hedges",plain:1,get:r=>r.t.h},{name:"slippage",get:r=>r.t.s}];
+  const R=B.map(k=>({name:k,t:terms(k),pick:()=>{state.book=k;state.ns="*";draw();}}));R.push({name:"Todas",total:true,t:addT(R.map(r=>r.t))});
+  const ids=[...new Set(bookOf(b).files.map(r=>r[0]))],S=ids.map(id=>({name:id,t:terms(b,state.date,id),pick:()=>{state.ns=state.ns===id?"*":id;draw();}})).sort((p,q)=>Math.abs(q.t.delta)-Math.abs(p.t.delta));S.push({name:"Carteira",total:true,t:terms(b)});
+  const H=D.map(d=>[d,terms(b,d,state.ns)]).filter(h=>h[1]);
+  return[el("div",{class:"tiles"},tile("delta, "+mName(),signed(t.delta),`standard: de ${compact(t.a)} para ${compact(t.z)}`,true),tile("explain_market",signed(t.m),"market − standard D-1"),tile("explain_pd",signed(t.pd),"pd − standard D-1"),tile("explain_pos",signed(t.pos),"standard D0 − pos"),tile("cross",signed(t.x),"o que sobra do delta"),tile("slippage",signed(t.s),`explain_market − hedges (${signed(t.h)})`)),
+    el("div",{class:"grid"},card("Do standard de "+dm(before())+" ao de "+dm(state.date),b+(state.ns==="*"?"":" · "+state.ns)+", em R$",()=>cascade(TC.map(q=>[q[0],t[q[2]]]),"delta","delta"),[["Termo","R$"],[...TC.map(q=>[q[0],t[q[2]]]),["delta",t.delta]]],{wide:true}),
+      box("Todas as carteiras","R$. "+SIGN+" Clique na carteira para abrir",matrix("Carteira",R,cols,{scale:"all"})),box("Netting sets de "+b,"Do maior delta para o menor. Clique para filtrar",matrix("Netting set",S,cols,{scale:"all"})),
+      card("Arquivos calculados","O que cada rodada usa e quanto deu, em R$",null,[["Arquivo","Dados","Valor"],[["standard "+dm(before()),"tudo de D-1",t.a],["market","tudo de D-1, com o mercado de D0",t.market],["pd","tudo de D-1, com as curvas de PD e os ratings de D0",t.pdf],["pos","tudo de D0, com a posição de D-1",t.posf],["standard "+dm(state.date),"tudo de D0",t.z]]]),
+      card("Termos por dia","R$",()=>[legend(TC.map(q=>[q[0],css(q[1])])),bars({cats:H.map(h=>dm(h[0])),full:H.map(h=>dm(h[0],1)),unit:"R$",series:TC.map(q=>({name:q[0],color:css(q[1]),y:H.map(h=>h[1][q[2]])})),extra:i=>[["","delta",fmt(H[i][1].delta)],["","slippage",fmt(H[i][1].s)]]})],[["Data",...TC.map(q=>q[0]),"delta","hedges","slippage"],H.map(([d,x])=>[dm(d,1),...TC.map(q=>x[q[2]]),x.delta,x.h,x.s])])),
+    el("p",{class:"note"},`A passagem do tempo não está em market nem em pd, que ficam na data de D-1: ela cai no cross. Medida sozinha, vale ${signed(t.time)} do cross de ${signed(t.x)}. O resto é o efeito de mercado, PD e posição mudarem juntos. Vols, FTP e remuneração do colateral estão em market; o nosso crédito e a LGD, em pd; CSA, em pos. Hedges = sensibilidade de D-1 × (D0 − D-1 no mesmo prazo).`)];
+}
+// ---- slippage: realizado menos previsto pelas sensibilidades de ontem
+const slip=(rows,scope=state.scope)=>{const u=rows.filter(r=>r[4]&&SC[scope][1].includes(r[1])),a=sum(u,r=>val(r[3])),p=sum(u,r=>val(r[4])),c=sum(u,r=>val(r[5]));return{a,p,s:a-p,c,rest:a-p-c};};
+function slippage(){
+  const b=state.book,r=rowsOf(b,state.date,state.ns),t=slip(r),key=q=>q[1]==="delta"?q[2]:q[1]==="funding"?(q[2]==="collateral"?"Rem. do colateral":"Captação e aplicação"):E.find(e=>e[0]===q[1])[1];
+  const names=[...new Set(r.filter(q=>q[4]&&SC[state.scope][1].includes(q[1])).map(key))],F=names.map(n=>[n,slip(r.filter(q=>key(q)===n))]);
+  const ids=[...new Set(rowsOf(b).map(q=>q[0]))],S=ids.map(id=>[id,slip(rowsOf(b,state.date,id))]).sort((p,q)=>Math.abs(q[1].s)-Math.abs(p[1].s));
+  const H=D.map(d=>slip(rowsOf(b,d,state.ns))),pc=(x,y)=>y?nf(1).format(100*x/y)+"%":"–";let acc=0;const cum=H.map(h=>acc+=h.s);let ac=0;const cumA=H.map(h=>ac+=h.a);
+  const worst=D.flatMap(d=>DATA.books.filter(k=>bookOf(k,d)).map(k=>[d,k,slip(rowsOf(k,d))])).sort((p,q)=>Math.abs(q[2].s)-Math.abs(p[2].s)).slice(0,8);
+  const line=x=>[x.p,x.a,x.s,x.c,x.rest];
+  return[el("div",{class:"tiles"},tile("Slippage",signed(t.s),pc(Math.abs(t.s),Math.abs(t.a))+" do efeito realizado",true),tile("Previsto",signed(t.p),"sensibilidades de "+dm(before())+" × variação"),tile("Realizado",signed(t.a),"reprecificação completa"),tile("Convexidade",signed(t.c),"a sensibilidade mudou no caminho"),tile("Não explicado",signed(t.rest),"saltos de MTA, ordens superiores")),
+    el("div",{class:"grid"},card("Previsto × realizado por fator","R$. Se o trader tivesse zerado as sensibilidades de ontem, o hedge teria compensado o previsto",()=>[legend([["Previsto",css("--s1")],["Realizado",css("--s2")]]),bars({w:1100,cats:names,every:1,unit:"R$",series:[{name:"Previsto",color:css("--s1"),y:F.map(f=>f[1].p)},{name:"Realizado",color:css("--s2"),y:F.map(f=>f[1].a)}],extra:i=>[["","Slippage",fmt(F[i][1].s)]]})],
+        [["Fator","Previsto","Realizado","Slippage"],F.map(f=>[f[0],f[1].p,f[1].a,f[1].s])],{wide:true}),
+      box("Slippage por netting set","R$, do maior para o menor. Clique para filtrar",matrix("Netting set",[...S.map(([id,x])=>({name:id,x,pick:()=>{state.ns=state.ns===id?"*":id;draw();}})),{name:"Carteira",total:true,x:slip(rowsOf(b))}],["Previsto","Realizado","Slippage","Convexidade","Não explicado"].map((n,i)=>({name:n,plain:i<2,get:q=>line(q.x)[i]})),{scale:"all"})),
+      card("Slippage por dia","R$. A soma das duas barras é o slippage",()=>[legend([["Convexidade",css("--s1")],["Não explicado",css("--s2")]]),bars({cats:D.map(d=>dm(d)),full:D.map(d=>dm(d,1)),unit:"R$",series:[{name:"Convexidade",color:css("--s1"),y:H.map(h=>h.c)},{name:"Não explicado",color:css("--s2"),y:H.map(h=>h.rest)}],extra:i=>[["","Slippage",fmt(H[i].s)],["","Realizado",fmt(H[i].a)]]})],[["Data","Previsto","Realizado","Slippage","Convexidade","Não explicado"],D.map((d,i)=>[dm(d,1),...line(H[i])])]),
+      card("Acumulado no período","R$: com o hedge refeito todo dia sobra o slippage; sem hedge, o efeito inteiro",()=>[legend([["Sem hedge",css("--s2"),1],["Com hedge (slippage)",css("--s1"),1]]),dateLines({w:560,h:240,dates:D,at:D.indexOf(state.date),series:[{name:"Sem hedge",color:css("--s2"),y:cumA},{name:"Com hedge",color:css("--s1"),y:cum}]})],[["Data","Sem hedge","Com hedge"],D.map((d,i)=>[dm(d,1),cumA[i],cum[i]])]),
+      box("Maiores slippages do período, em todas as carteiras","Clique na data para abrir",matrix("Data",worst.map(([d,k,x])=>({name:dm(d,1),k,x,pick:()=>{state.date=d;state.book=k;state.ns="*";draw();}})),[{name:"Carteira",plain:1,get:q=>q.k},...["Previsto","Realizado","Slippage","Convexidade","Não explicado"].map((n,i)=>({name:n,plain:i!==2,get:q=>line(q.x)[i]}))]))),
+    el("p",{class:"note"},"Slippage = realizado − previsto. Os fatores andam em sequência, então o termo cruzado entre dois deles aparece no que anda depois: a separação entre convexidade e não explicado só vale no total. Em crédito e funding a convexidade não é calculada, e o cruzamento com o mercado do dia cai em “não explicado”.")];
+}
+const tabs=[["mesa","Standard, market, pd e pos",mesa],["todas","Todas as carteiras",todas],["carteira","Uma carteira",carteira],["slippage","Slippage",slippage]];
+function draw(){
+  hideTip();if(outOfPeriod(DATA.live,DATA.last,state.date,D))return;if(!D.includes(state.date))state.date=D.at(-1);if(!SC[state.scope])state.scope="market";if(!HD[state.hedge])state.hedge="spot";if(!bookOf(state.book))state.book=DATA.books.find(b=>bookOf(b));if(state.ns!=="*"&&!rowsOf(state.book).some(r=>r[0]===state.ns))state.ns="*";
+  const t=tabs.find(q=>q[0]===state.tab)||tabs[0],all=t[0]==="todas";save();
+  document.getElementById("title").textContent=all?"Explain diário de XVA":"Explain: "+state.book+(state.ns==="*"?"":" · "+state.ns);document.getElementById("subtitle").textContent=`De ${dm(before(),1)} para ${dm(state.date,1)}, em R$`;
+  document.getElementById("nav").replaceChildren(...tabs.map(q=>el("button",{type:"button",role:"tab","aria-selected":String(q===t),onclick:()=>{state.tab=q[0];draw();}},q[1])));
+  document.getElementById("main").replaceChildren(el("div",{class:"filters"},periodSelect(DATA.live,DATA.last),select("Data","date",[...D].reverse().map(d=>[d,dm(d,1)])),all?null:select("Carteira","book",DATA.books.filter(b=>bookOf(b)).map(b=>[b,b])),select("Medida","measure",[["total","Total (CVA − DVA + FVA + ColVA)"],...M]),all?null:select("Netting set","ns",[["*","Todos"],...[...new Set(rowsOf(state.book).map(r=>r[0]))].map(s=>[s,s])]),t[0]==="slippage"?select("Hedge de","scope",Object.entries(SC).map(([k,v])=>[k,v[0]])):t[0]==="mesa"?select("Hedges","hedge",Object.entries(HD).map(([k,v])=>[k,v[0]])):null),...t[2]().filter(Boolean));
+}
+draw();
+</script>
+</body>
+</html>
