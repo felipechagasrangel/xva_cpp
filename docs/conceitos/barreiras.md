@@ -1,6 +1,6 @@
 # Barreira de câmbio: knock-in e knock-out
 
-Código: `barrier_on` em [generic_mc.hpp](../../include/qf/xasset/generic_mc.hpp), fórmula em [barrier_formula.hpp](../../include/qf/xasset/barrier_formula.hpp), smile em [barrier_smile.hpp](../../include/qf/xasset/barrier_smile.hpp). Testes: `tests/test_barrier.cpp` e `tests/test_fx_options.py`.
+Código: `barrier_on` em [builders.hpp](../../include/qf/xasset/gmc/builders.hpp), preço e adjunto em [engine_path_options.hpp](../../include/qf/xasset/gmc/engine_path_options.hpp), fórmula em [barrier_formula.hpp](../../include/qf/xasset/barrier_formula.hpp), smile em [barrier_smile.hpp](../../include/qf/xasset/barrier_smile.hpp). Testes: `tests/test_barrier.cpp` e `tests/test_fx_options.py`.
 
 - **Knock-out:** a opção morre se o câmbio tocar a barreira.
 - **Knock-in:** a opção só passa a valer se ele tocar.

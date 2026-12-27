@@ -1,6 +1,6 @@
 # Americana de câmbio
 
-Código: `american_on` em [generic_mc.hpp](../../include/qf/xasset/generic_mc.hpp), fórmula em [american_formula.hpp](../../include/qf/xasset/american_formula.hpp). Testes: `tests/test_american.cpp` e `tests/test_fx_options.py`.
+Código: `american_on` em [builders.hpp](../../include/qf/xasset/gmc/builders.hpp), preço e adjunto em [engine_path_options.hpp](../../include/qf/xasset/gmc/engine_path_options.hpp), fórmula em [american_formula.hpp](../../include/qf/xasset/american_formula.hpp). Testes: `tests/test_american.cpp` e `tests/test_fx_options.py`.
 
 É a call ou a put que se pode exercer em **qualquer dia** até o vencimento. Vale a europeia mais o direito de antecipar.
 

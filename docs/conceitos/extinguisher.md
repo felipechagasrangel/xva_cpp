@@ -2,7 +2,7 @@
 
 Um extinguisher é um trade comum com uma cláusula a mais: se a **referência** quebrar, ele acaba, e ninguém paga mais nada. Opcionalmente, paga-se na extinção uma fração do valor do trade (a **recuperação**).
 
-A referência pode ser o próprio cliente ou um terceiro. O mesmo modelo cobre os dois. Código: `Extinguisher` em `include/qf/xasset/generic_mc.hpp`. Testes: `tests/test_extinguisher.cpp`.
+A referência pode ser o próprio cliente ou um terceiro. O mesmo modelo cobre os dois. Código: `Extinguisher` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp), estados da referência em [engine_worlds.hpp](../../include/qf/xasset/gmc/engine_worlds.hpp). Testes: `tests/test_extinguisher.cpp`.
 
 | Referência | O que acontece no default do cliente | CVA do trade, sem CSA |
 |---|---|---|

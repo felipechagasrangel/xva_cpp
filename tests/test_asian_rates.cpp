@@ -1,4 +1,4 @@
-// Vol dos juros nas opcoes sobre a media, em US$ e no quanto (RateCov em generic_mc.hpp; docs/conceitos/asiaticas.md §4)
+// Vol dos juros nas opcoes sobre a media, em US$ e no quanto (RateCov em gmc/engine_fixings.hpp; docs/conceitos/asiaticas.md §4)
 #include <array>
 #include <cmath>
 #include <cstdio>

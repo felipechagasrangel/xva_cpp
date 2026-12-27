@@ -1,6 +1,6 @@
 # Lookback de câmbio
 
-Código: `lookback_on` em [generic_mc.hpp](../../include/qf/xasset/generic_mc.hpp), fórmula em [lookback_formula.hpp](../../include/qf/xasset/lookback_formula.hpp), smile em [barrier_smile.hpp](../../include/qf/xasset/barrier_smile.hpp). Testes: `tests/test_lookback.cpp` e `tests/test_fx_options.py`.
+Código: `lookback_on` em [builders.hpp](../../include/qf/xasset/gmc/builders.hpp), preço e adjunto em [engine_path_options.hpp](../../include/qf/xasset/gmc/engine_path_options.hpp), fórmula em [lookback_formula.hpp](../../include/qf/xasset/lookback_formula.hpp), smile em [barrier_smile.hpp](../../include/qf/xasset/barrier_smile.hpp). Testes: `tests/test_lookback.cpp` e `tests/test_fx_options.py`.
 
 Paga sobre o máximo ou o mínimo do período. São quatro:
 

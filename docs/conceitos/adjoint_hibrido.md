@@ -348,7 +348,7 @@ py tools/plot_xva.py out/xva_report.json --open
 ```
 
 Para ler o código em ordem de facilidade:
-1. `from_nodes` (o truque de `G_c(m)`) em [`generic_mc.hpp`](../../include/qf/xasset/generic_mc.hpp);
-2. `scatter` (a derivada manual de cada fluxo);
-3. `sweep_collateral` (a varredura reversa escalar do CSA);
+1. `from_nodes` (o truque de `G_c(m)`) em [`engine_run.hpp`](../../include/qf/xasset/gmc/engine_run.hpp);
+2. `scatter`, em [`engine_price.hpp`](../../include/qf/xasset/gmc/engine_price.hpp) (a derivada manual de cada fluxo);
+3. `sweep_collateral`, em [`engine_work.hpp`](../../include/qf/xasset/gmc/engine_work.hpp) (a varredura reversa escalar do CSA);
 4. `test_generic_mc.cpp` (os testes que garantem que híbrido, fita e bump batem).

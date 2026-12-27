@@ -1,6 +1,6 @@
 # Opções de câmbio: europeia, collar, spread e digital
 
-Código: `european_on`, `collar_on`, `spread_on`, `digital_on` e `forward_variance` em [generic_mc.hpp](../../include/qf/xasset/generic_mc.hpp). Testes: `tests/test_fx_options.cpp` e `tests/test_fx_options.py`.
+Código: `european_on`, `collar_on`, `spread_on`, `digital_on` em [builders.hpp](../../include/qf/xasset/gmc/builders.hpp), e `forward_variance` em [engine_vol.hpp](../../include/qf/xasset/gmc/engine_vol.hpp). Testes: `tests/test_fx_options.cpp` e `tests/test_fx_options.py`.
 
 > **Em uma frase:** os quatro produtos são somas de calls e puts, com fórmula fechada em cada cenário. Nenhum precisa de AMC.
 > **O que mais importa aqui:** a vol da opção longa não é só a do câmbio. Os juros entram, e em 5 anos pesam 21% do prêmio (§3).

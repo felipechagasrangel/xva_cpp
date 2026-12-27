@@ -1,6 +1,6 @@
 # Moedas sem curva de juros, e vol de câmbio por prazo
 
-Código: [currency.hpp](../../include/qf/xasset/currency.hpp) e `ScalarRiskFactors::vol_shape` em [generic_mc.hpp](../../include/qf/xasset/generic_mc.hpp). Demonstração: `demo_moedas`.
+Código: [currency.hpp](../../include/qf/xasset/currency.hpp) e `ScalarRiskFactors::vol_shape` em [market.hpp](../../include/qf/xasset/gmc/market.hpp). Demonstração: `demo_moedas`.
 
 > **Onde funciona:** no motor, em `calibrar_mercado`, na cotação e nas telas ([cotacao_intraday.md](../arquitetura/cotacao_intraday.md)), na rodada diária e na memória de cálculo. Em todos, só com `--currencies ARQ.csv`: sem ele, a única moeda é o dólar.
 

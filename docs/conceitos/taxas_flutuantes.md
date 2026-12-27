@@ -18,7 +18,7 @@ Capitalizar `n` vezes a mesma taxa diária dá exatamente esse exponencial, ent�
 | 2 | 13,45% (sorteada) | 13,45% repetido 21 vezes | 1,01089 · e^{0,1345/12} = 1,02229 |
 | 3 | 12,80% (sorteada) | 12,80% repetido 21 vezes | 1,02229 · e^{0,1280/12} = 1,03325 |
 
-No código é uma linha de `advance`, em `generic_mc.hpp`: `lnB[i+1] = lnB[i] + f[mes] * dt`.
+No código é uma linha de `advance`, em [engine_simulation.hpp](../../include/qf/xasset/gmc/engine_simulation.hpp): `lnB[i+1] = lnB[i] + f[mes] * dt`.
 
 **A grade diária do motor não muda isso.** `GridKind::Daily` mostra a exposição entre os meses, mas a forward é constante dentro do balde de 21 dias nas duas grades. Nas datas mensais, o MtM é o mesmo (testado em `tests/test_float.cpp`).
 
@@ -100,4 +100,4 @@ Compare as duas primeiras linhas: com a mesma frequência de pagamento, trocar S
 - **Floor em zero embutido** na perna flutuante de um swap. Cap e floor avulsos existem: [cap_floor.md](cap_floor.md).
 - **Vol dos baldes curtos.** O adjunto (deltas e vegas) é exato para este modelo, mas não vê o movimento dentro do mês.
 
-Código: `GenericFloatLeg`, `compile_float` e `log_growth` em `include/qf/xasset/generic_mc.hpp`; `age` em `explain.hpp`. Testes: `tests/test_float.cpp`.
+Código: `GenericFloatLeg` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp), `compile_float` em [engine_compile_trades.hpp](../../include/qf/xasset/gmc/engine_compile_trades.hpp) e `log_growth` em [engine_price.hpp](../../include/qf/xasset/gmc/engine_price.hpp); `age` em `explain.hpp`. Testes: `tests/test_float.cpp`.

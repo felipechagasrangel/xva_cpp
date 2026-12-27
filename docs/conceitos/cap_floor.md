@@ -1,6 +1,6 @@
 # Cap e floor de juros
 
-Código: `RateOption` e `GenericFloatLeg` em [generic_mc.hpp](../../include/qf/xasset/generic_mc.hpp) (`rate_variance`, `caplet_value`). Testes: `tests/test_cap_floor.cpp` e `tests/test_cap_floor.py`.
+Código: `RateOption` e `GenericFloatLeg` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp), `rate_variance` em [engine_vol.hpp](../../include/qf/xasset/gmc/engine_vol.hpp) e `caplet_value` em [engine_price.hpp](../../include/qf/xasset/gmc/engine_price.hpp). Testes: `tests/test_cap_floor.cpp` e `tests/test_cap_floor.py`.
 
 > **Em uma frase:** no HJM gaussiano, cap e floor têm fórmula fechada exata, então não precisam de AMC nem de simulação dentro da simulação.
 > **Limite principal:** não há smile de juros. Na opção de CDI de poucos meses, o prêmio sai certo, mas a exposição fica um pouco baixa (§5).

@@ -10,7 +10,7 @@ Há três nomes na conta, e é fácil confundir:
 | **Nós** | DVA e FVA |
 | A **referência** | o CDS paga a proteção e acaba |
 
-Código: `include/qf/xasset/cds.hpp` e `CreditReference` em `generic_mc.hpp`. Testes: `tests/test_cds.cpp` e `tests/test_cds.py`. Todos os spreads aqui são inventados.
+Código: `include/qf/xasset/cds.hpp` e `CreditReference` em `include/qf/xasset/gmc/trades.hpp`. Testes: `tests/test_cds.cpp` e `tests/test_cds.py`. Todos os spreads aqui são inventados.
 
 ## 1. Por que a hazard parada não serve
 

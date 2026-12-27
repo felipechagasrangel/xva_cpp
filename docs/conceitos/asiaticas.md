@@ -4,7 +4,7 @@ Um produto asiático usa a **média** do câmbio em vários dias, em vez do câm
 
 $$A = \sum_j w_j\,S(t_j), \qquad \text{NDF: } Q\,(A - K), \qquad \text{opção: } Q\,\max(\pm(A-K),\,0)$$
 
-Este capítulo responde três perguntas: precisa de AMC? Precisa de grade diária? E o que fazer quando parte da média já fixou? Código: `GenericFlow::average` em `include/qf/xasset/generic_mc.hpp`. Testes: `tests/test_asian.cpp`.
+Este capítulo responde três perguntas: precisa de AMC? Precisa de grade diária? E o que fazer quando parte da média já fixou? Código: `GenericFlow::average` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp), preço e adjunto em [engine_asian.hpp](../../include/qf/xasset/gmc/engine_asian.hpp). Testes: `tests/test_asian.cpp`.
 
 | Produto | Precisa de AMC? | Preço dentro da simulação |
 |---|---|---|

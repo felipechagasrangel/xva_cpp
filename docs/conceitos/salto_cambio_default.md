@@ -4,7 +4,7 @@ O CVA comum supõe que o default do cliente e o dólar não têm relação. Para
 
 O mesmo efeito com um CDS, em que quem salta é a proteção: [cds.md](cds.md).
 
-Aqui a relação é um número só, o **salto**: quanto o dólar sobe, em relação ao que valia, quando a empresa quebra. Código: `FxJump` em `include/qf/xasset/generic_mc.hpp`. Testes: `tests/test_extinguisher.cpp`.
+Aqui a relação é um número só, o **salto**: quanto o dólar sobe, em relação ao que valia, quando a empresa quebra. Código: `FxJump` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp) e `jump_factor` em [engine_worlds.hpp](../../include/qf/xasset/gmc/engine_worlds.hpp). Testes: `tests/test_extinguisher.cpp`.
 
 ## 1. O tamanho do efeito
 
