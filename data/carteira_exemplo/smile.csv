@@ -1,0 +1,17 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+ativo,anos,tipo,chave,vol
+USDBRL,0.25,delta,5,0.2201
+USDBRL,0.25,delta,25,0.1782
+USDBRL,0.25,delta,50,0.155
+USDBRL,0.25,delta,75,0.1457
+USDBRL,0.25,delta,95,0.1488
+USDBRL,1,delta,5,0.2272
+USDBRL,1,delta,25,0.184
+USDBRL,1,delta,50,0.16
+USDBRL,1,delta,75,0.1504
+USDBRL,1,delta,95,0.1536
+USDBRL,3,delta,5,0.234
+USDBRL,3,delta,25,0.19
+USDBRL,3,delta,50,0.166
+USDBRL,3,delta,75,0.156
+USDBRL,3,delta,95,0.159

@@ -17,3 +17,5 @@ __pycache__/
 *.pb.h
 *.pb.cc
 *_pb2.py
+# adapters preenchidos, dados e saidas de um uso real (docs/integracao): nunca vao para o repositorio
+trabalho/

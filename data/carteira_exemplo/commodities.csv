@@ -1,0 +1,11 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+commodity,item,chave,valor
+BRENT,name,,Petroleo Brent
+BRENT,unit,,barril
+BRENT,spot_usd,,78
+BRENT,future,0.5,76.5
+BRENT,future,1,75
+BRENT,future,3,71
+BRENT,vol,,0.33
+BRENT,vol_hist,,0.36
+BRENT,corr,USDBRL,-0.25

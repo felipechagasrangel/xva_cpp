@@ -1,0 +1,15 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+# pd acumulada de hoje ate o prazo
+rating,anos,pd
+PROPRIO,1,0.010029
+PROPRIO,3,0.032578
+PROPRIO,5,0.058235
+PROPRIO,10,0.134112
+AA,1,0.006697
+AA,3,0.021838
+AA,5,0.039211
+AA,10,0.091536
+BBB,1,0.024885
+BBB,3,0.079465
+BBB,5,0.139292
+BBB,10,0.302324

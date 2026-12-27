@@ -1,9 +1,10 @@
 # Documentação: XVA, AAD e Arquitetura
 
-A documentação está dividida em duas pastas por propósito:
+A documentação está dividida em três pastas por propósito:
 
 - **`conceitos/`** — teoria, matemática e intuição com exemplos à mão.
 - **`arquitetura/`** — guias de estruturação, memória, escala e decisões técnicas.
+- **`integracao/`** — como ligar dados reais: formato dos arquivos, adapters e tarefas.
 
 ---
 
@@ -73,6 +74,15 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | [cotacao_intraday.md](arquitetura/cotacao_intraday.md) | Quanto um trade novo muda o XVA do netting set, percentis do FVA e aprovação do trader antes do Sales |
 | [memoria_de_calculo.md](arquitetura/memoria_de_calculo.md) | Excel com fórmulas para a auditoria refazer o XVA de um netting set numa data do passado: conta, fluxos e fixings |
 | [banco_sqlite.md](arquitetura/banco_sqlite.md) | Dos CSVs diários ao SQLite: carga, conferência, tabelas e consultas |
+
+### Ligar dados reais
+
+| Arquivo | Tema |
+|---|---|
+| [formato_da_carteira.md](integracao/formato_da_carteira.md) | A pasta de CSVs que o `calcular_carteira` lê: cada arquivo, coluna, unidade e convenção, e a comparação com outro sistema |
+| [guia_de_adapters.md](integracao/guia_de_adapters.md) | Como transformar a exportação de um sistema nessa pasta, em que ordem conferir e o que cada diferença costuma ser |
+| [convencoes_modelo.md](integracao/convencoes_modelo.md) | Perguntas a responder, com prova, antes de escrever um adapter |
+| [tarefas](integracao/tarefas/README.md) | A integração em oito tarefas curtas, uma por sessão |
 
 ### Engenharia e conferência
 

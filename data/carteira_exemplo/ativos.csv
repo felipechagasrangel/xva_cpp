@@ -1,0 +1,5 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+ativo,spot,curva
+USDBRL,5.4,USD
+IPCA,1,DAP
+EQ1,60,EQ1_DIV

@@ -122,6 +122,10 @@ target_link_libraries(tests_csa PRIVATE aadmc)
 xva_apply_flags(tests_csa)
 add_test(NAME csa COMMAND tests_csa)
 
+# Carteira de verdade: pasta de CSVs -> conferencia, calculo e comparacao (docs/integracao/)
+add_app(calcular_carteira)
+add_app(comparar_referencia)
+
 # Commodity em dolar liquidada em reais (docs/conceitos/commodities.md)
 add_executable(tests_commodity tests/test_commodity.cpp)
 target_link_libraries(tests_commodity PRIVATE aadmc)
@@ -243,6 +247,9 @@ if(Python3_Interpreter_FOUND)
     # CSV -> SQLite: carga, recarga, recusa de dado que nao fecha, cotacoes e telas ao vivo
     add_test(NAME xva_db COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_xva_db.py
              $<TARGET_FILE:demo_carteiras> $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/xva_db)
+    # Pasta da carteira: contas independentes, validador, comparador, adapter de exemplo e lote
+    add_test(NAME carteira COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_carteira.py
+             $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> ${CMAKE_BINARY_DIR}/carteira)
     # Memoria de calculo em Excel de um netting set
     add_test(NAME memoria COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_memoria.py
              $<TARGET_FILE:demo_carteiras> $<TARGET_FILE:demo_memoria> ${CMAKE_BINARY_DIR}/memoria)

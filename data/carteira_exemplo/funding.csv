@@ -1,0 +1,9 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+curva,ate_anos,spread_bp
+captacao,1,80
+captacao,3,100
+captacao,,120
+aplicacao,1,30
+aplicacao,,40
+colateral_recebido,,10
+colateral_entregue,,5

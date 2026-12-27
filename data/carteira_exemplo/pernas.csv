@@ -1,0 +1,19 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+# notional na moeda da perna; acumulado: fator do periodo em curso ate hoje, sem o spread
+trade,perna,lado,tipo,notional,taxa,percentual_cdi,tenor,inicio,acumulado,fixing,fixing_seguinte
+S001,1,recebe,pre,50000000,0.137,,,2026-12-23,,,
+S001,2,paga,cdi,50000000,,,,2026-12-23,,,
+S002,1,recebe,cdi,30000000,0.01,1,,2026-08-17,1.04521324,,
+S002,2,paga,pre,30000000,0.142,,,2026-08-17,,,
+S003,1,recebe,ipca,20000000,0.07,,,2026-08-17,1.0165,,
+S003,2,paga,cdi,20000000,,1.05,,2026-08-17,1.04752682,,
+S004,1,recebe,usd,8000000,0.055,,,2026-12-23,,,
+S004,2,paga,cdi,43200000,,,,2026-12-23,,,
+S005,1,recebe,sofr,6000000,0.002,,3M,2026-10-22,,0.0405,
+S005,2,paga,cdi,32400000,,,,2026-10-22,1.02132974,,
+S006,1,recebe,sofr,6000000,,,1D,2026-08-17,1.0141,,
+S006,2,paga,ipca_reset,32000000,0.065,,,2026-08-17,1.0165,,
+S007,1,recebe,usd,4000000,0.03,,,2026-12-23,,,
+S007,2,paga,cdi,25200000,,,,2026-12-23,,,
+F001,1,recebe,cap_cdi,40000000,0.14,,,2026-12-23,,,
+F002,1,paga,floor_sofr,6000000,0.035,,3M,2026-10-22,,0.0405,

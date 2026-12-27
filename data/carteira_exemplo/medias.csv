@@ -1,0 +1,7 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+# so para medias que nao sao todos os dias uteis de um intervalo
+trade,data,peso
+A003,2027-03-29,0.25
+A003,2027-06-28,0.25
+A003,2027-09-24,0.25
+A003,2027-11-26,0.25

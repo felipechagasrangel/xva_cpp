@@ -1,0 +1,8 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+# vol ate o prazo. Sem meses: uma vol so
+ativo,meses,vol
+USDBRL,3,0.15
+USDBRL,12,0.158
+USDBRL,36,0.165
+IPCA,,0.012
+EQ1,,0.32

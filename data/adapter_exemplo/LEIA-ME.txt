@@ -1,0 +1,2 @@
+Dados INVENTADOS. Imitam as exportacoes de um sistema qualquer, com ponto e virgula, virgula decimal, datas dia/mes/ano e taxas em %.
+Quem le: tools/integracao/adapter_exemplo.py

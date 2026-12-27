@@ -1,0 +1,10 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+referencia,item,chave,valor
+EMISSOR_A,currency,USD,
+EMISSOR_A,recovery,,0.4
+EMISSOR_A,spread,1,0.012
+EMISSOR_A,spread,3,0.018
+EMISSOR_A,spread,5,0.022
+EMISSOR_A,vol,,0.55
+EMISSOR_A,reversion,,0.2
+EMISSOR_A,corr,USDBRL,0.5
