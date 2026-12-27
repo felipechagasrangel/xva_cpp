@@ -207,7 +207,7 @@ inline QuotedFactor quoted_curve(const GenericMarket& m, const std::vector<Dolla
             for (std::size_t j = 0; j < q.f0.size(); ++j) o.level.push_back(d.rate(m, j) - q.f0[j]);
             return o;
         }
-    return {"curve", q.name, q.derived() ? q.spread : q.f0};
+    return {q.credit_of.empty() ? "curve" : "hazard", q.name, q.derived() ? q.spread : q.f0};
 }
 inline QuotedFactor quoted_spot(const GenericMarket& m, const std::vector<DollarCommodity>& cmd, std::size_t x) {
     for (const auto& d : cmd)
@@ -242,6 +242,7 @@ inline std::optional<GenericTrade> age(GenericTrade t, int days, const GenericMa
         f.t_pay = snap(f.t_pay - dt);
         if (f.t_pay <= 0.0) continue;
         if (lag) f.t_fix = snap(was_fix - dt);
+        if (!f.credit.empty()) f.t_alive = std::max(snap(f.t_alive - dt), 0.0);
         if (const double at = snap((f.average.empty() ? was_fix : f.average.back().t) - dt); !f.per.empty() && f.ratio_fx != RatioFx::Daily && !f.per_fixing && at <= 0.0) f.per_fixing = value(f.per, "", at);
         if (!f.scalar.empty() && lag && *f.t_fix <= 0.0 && !f.fixing) f.fixing = value(f.scalar, f.per, *f.t_fix);
         if (f.t_reset) {

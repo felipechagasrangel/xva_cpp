@@ -48,6 +48,7 @@ PRODUCT_TENORS = {"sofr_cdi": ("1D", TENORS), **{p: ("6M", PAYMENTS) for p in ("
 # cmd: strike em R$ (composite); cmdus: em US$; cmdq: quanto. _last: a media e convertida pela PTAX final
 COMMODITY = ("ndf_cmd", "ndf_cmdus", "ndf_cmdq", "ndf_cmd_asian", "ndf_cmdus_asian", "ndf_cmdq_asian", "ndf_cmd_asian_last", "ndf_cmdus_asian_last",
              *(f"{o}_{p}" for o in ("call", "put") for p in ("cmd", "cmdus", "cmdq", "cmd_asian", "cmdus_asian", "cmdq_asian", "cmd_asian_last", "cmdus_asian_last")))
+CDS = ("cds",)  # pair: a referencia; level: spread; joint: chance de ela quebrar junto com o cliente. +1 compra protecao
 IN_CURRENCY = tuple(p for p in PRODUCTS if p == "usd_cdi" or "_usd" in p)  # aceitam outra moeda no lugar do dolar
 CSA = {"threshold_cpty": ("threshold do cliente", 1e11), "threshold_own": ("threshold nosso", 1e11), "mta_cpty": ("MTA do cliente", 1e11),
        "mta_own": ("MTA nosso", 1e11), "mpor_days": ("MPOR, em dias uteis", 60)}
@@ -86,7 +87,7 @@ def number(v, name, lo, hi):
 class Desk:
     """Regras do fluxo. Nao sabe nada de HTTP."""
 
-    def __init__(self, exe, store, day, paths, curves, market=None, market_pfe=None, pfe_fx_drift="carry", currencies=None, commodities=None, smile=None):
+    def __init__(self, exe, store, day, paths, curves, market=None, market_pfe=None, pfe_fx_drift="carry", currencies=None, commodities=None, smile=None, cds=None):
         self.exe = Path(exe).resolve()
         self.store = Path(store)
         self.args = ["--day", str(day), "--paths", str(paths)] + (["--credit-curves", str(Path(curves).resolve())] if curves else [])
@@ -96,6 +97,7 @@ class Desk:
         self.args += ["--currencies", str(Path(currencies).resolve())] if currencies else []
         self.args += ["--commodities", str(Path(commodities).resolve())] if commodities else []
         self.args += ["--smile", str(Path(smile).resolve())] if smile else []
+        self.args += ["--cds", str(Path(cds).resolve())] if cds else []
         self.lock = threading.RLock()
         self.store.mkdir(parents=True, exist_ok=True)
         uni = self.store / "universe.json"
@@ -104,6 +106,7 @@ class Desk:
         self.universe["credit_file"] = Path(curves).name if curves else ""  # vazio: as curvas por rating sao inventadas
         self.pairs = {p["pair"]: p for p in self.universe["pairs"]}
         self.commodities = {c["pair"]: c for c in self.universe["commodities"]}
+        self.credits = {c["name"]: c for c in self.universe["credits"]}
         self.ref = dt.date.fromisoformat(self.universe["date"])
         models = ROOT / "data" / "casos_swaps.json"
         book = json.loads(models.read_text(encoding="utf-8")) if models.is_file() else {"date": None}
@@ -187,7 +190,16 @@ class Desk:
         for k, t in enumerate(trades, 1):
             ext, tail = self.extinguisher(t.get("extinguisher") if isinstance(t, dict) else None)
             cmd = isinstance(t, dict) and t.get("product") in COMMODITY
-            pair = self.commodity(t.get("pair")) if cmd else self.pair(t.get("pair")) if isinstance(t, dict) else None
+            swap_of_credit = isinstance(t, dict) and t.get("product") in CDS
+            joint = t.get("joint") if isinstance(t, dict) else None
+            if swap_of_credit:
+                if ext:
+                    raise Refused(400, "CDS: nao combina com extinguisher. A chance de quebrar junto vai no proprio trade")
+                joint = number(joint or 0, "chance de a referencia quebrar junto", 0, 1)
+                tail = f",{joint!r},,"
+            elif joint is not None:
+                raise Refused(400, "chance de quebrar junto: no CDS, ou no terceiro do extinguisher")
+            pair = self.reference(t.get("pair")) if swap_of_credit else self.commodity(t.get("pair")) if cmd else self.pair(t.get("pair")) if isinstance(t, dict) else None
             if isinstance(t, dict) and t.get("product") == "swap":
                 try:
                     c = swaps.clean({**t, "pair": pair}, self.ref, self.universe["max_days"])
@@ -197,9 +209,9 @@ class Desk:
                 lines.append(f"swap,1,{c['notional']!r},{c['maturity_days']},,,,{tail},{pair or ''}")
                 clean.append({**c, "extinguisher": ext})
                 continue
-            if not isinstance(t, dict) or t.get("product") not in PRODUCTS + COMMODITY or t.get("side") not in (1, -1):
+            if not isinstance(t, dict) or t.get("product") not in PRODUCTS + COMMODITY + CDS or t.get("side") not in (1, -1):
                 raise Refused(400, "trade com produto ou lado invalido")
-            if pair and not cmd and t["product"] not in IN_CURRENCY:
+            if pair and not cmd and not swap_of_credit and t["product"] not in IN_CURRENCY:
                 raise Refused(400, "moeda: so em cambio x CDI, NDF, opcoes de cambio e swap. SOFR so existe em dolar")
             amount = None
             if cmd:  # o contrato e em quantidade; o notional e ela ao preco de hoje, em R$
@@ -219,6 +231,8 @@ class Desk:
             lvl = t.get("level")
             if lvl is not None:
                 number(lvl, "taxa ou strike", -0.5, 1e6)
+                if swap_of_credit:
+                    number(lvl, "spread do CDS", 1e-6, 0.9999)
             k2 = t.get("level2")
             if k2 is not None:
                 if t["product"] not in TWO_STRIKES:
@@ -269,7 +283,7 @@ class Desk:
             elif avg is not None:
                 raise Refused(400, "dias da media: so nos produtos asiaticos")
             lines.append(f"{t['product']},{t['side']},{n!r},{int(d)},{'' if lvl is None else repr(lvl)},{tenor or ''},{avg or ''},{tail},{pair or ''},{'' if fixed is None else repr(fixed)},{'' if k2 is None else repr(k2)},{'' if H is None else repr(H)},{watch or ''}")
-            clean.append({"product": t["product"], "side": t["side"], "notional": n, "maturity_days": int(d), "level": lvl, "tenor": tenor, "average_days": avg, "pair": pair, "extinguisher": ext, **({"quantity": amount} if cmd else {}), **({"fixed_fx": fixed} if fixed else {}), **({"level2": k2} if k2 is not None else {}), **({"barrier": H} if H is not None else {}), **({"monitoring": watch} if watch else {})})
+            clean.append({"product": t["product"], "side": t["side"], "notional": n, "maturity_days": int(d), "level": lvl, "tenor": tenor, "average_days": avg, "pair": pair, "extinguisher": ext, **({"joint": joint} if swap_of_credit else {}), **({"quantity": amount} if cmd else {}), **({"fixed_fx": fixed} if fixed else {}), **({"level2": k2} if k2 is not None else {}), **({"barrier": H} if H is not None else {}), **({"monitoring": watch} if watch else {})})
         with self.lock:
             q = f"Q{1 + max([int(p.name[1:]) for p in self.dir.glob('Q*')], default=0):04d}"
             (self.dir / q).mkdir()
@@ -316,6 +330,11 @@ class Desk:
     def commodity(self, v):
         if not isinstance(v, str) or v not in self.commodities:
             raise Refused(400, "escolha a commodity. " + ("Ha: " + ", ".join(c["name"] for c in self.commodities.values()) if self.commodities else "O servidor foi aberto sem --commodities"))
+        return v
+
+    def reference(self, v):
+        if not isinstance(v, str) or v not in self.credits:
+            raise Refused(400, "escolha a referencia do CDS. " + ("Ha: " + ", ".join(self.credits) if self.credits else "O servidor foi aberto sem --cds"))
         return v
 
     def extinguisher(self, x):
@@ -595,6 +614,7 @@ def options(p):
     p.add_argument("--currencies", help="CSV de moedas sem curva propria (currency.hpp). Sem ele, so as do mercado. Exemplo inventado: data/moedas_ilustrativo.csv")
     p.add_argument("--commodities", help="CSV de commodities em dolar (commodity.hpp). Sem ele, a tela nao as oferece. Exemplo inventado: data/commodities_ilustrativo.csv")
     p.add_argument("--smile", help="CSV de vol por delta ou strike (smile.hpp). Sem ele, uma vol so por ativo. Exemplo inventado: data/smile_ilustrativo.csv")
+    p.add_argument("--cds", help="CSV de referencias de CDS (cds.hpp). Sem ele, a tela nao oferece CDS. Exemplo inventado: data/cds_ilustrativo.csv")
     p.add_argument("--credit-curves", help="CSV rating,tenor,spread_bp (ver anbima_curvas.py)")
 
 
@@ -616,7 +636,7 @@ def main():
     p.add_argument("--open", action="store_true", help="abre as duas telas no navegador")
     a = p.parse_args()
     try:
-        desk = Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile)
+        desk = Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile, a.cds)
     except (OSError, RuntimeError) as e:
         raise SystemExit(f"xva_quotes: {e}")
     keys = {r: secrets.token_urlsafe(16) for r in ("sales", "trader")}

@@ -1,0 +1,20 @@
+# ILUSTRATIVO: referencias, spreads, vols e correlacoes INVENTADOS, nao sao cotacoes reais.
+# Colunas explicadas em include/qf/xasset/cds.hpp. spread: chave em anos, valor em fracao ao ano (0.02 = 200 bp)
+referencia,item,chave,valor
+EMISSOR_A,currency,USD,
+EMISSOR_A,recovery,,0.40
+EMISSOR_A,spread,1,0.0120
+EMISSOR_A,spread,3,0.0180
+EMISSOR_A,spread,5,0.0220
+EMISSOR_A,vol,,0.55
+EMISSOR_A,vol_hist,,0.65
+EMISSOR_A,reversion,,0.20
+EMISSOR_A,corr,USDBRL,0.50
+EMISSOR_B,currency,DI,
+EMISSOR_B,recovery,,0.30
+EMISSOR_B,spread,1,0.0150
+EMISSOR_B,spread,3,0.0210
+EMISSOR_B,spread,5,0.0250
+EMISSOR_B,vol,,0.45
+EMISSOR_B,reversion,,0.20
+EMISSOR_B,corr,USDBRL,0.35

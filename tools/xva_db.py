@@ -467,7 +467,7 @@ def load_quotes(con, root):
             r = ev[0]["request"]
             rows += insert(con, "quotes", [(d, q, r["set"], r["rating"], r["csa"] if isinstance(r["csa"], str) else json.dumps(r["csa"]), ev[0]["user"], r["note"], ev[0]["at"], r.get("client_fx_jump"))])
             rows += insert(con, "quote_trades", [(d, q, i, t["product"] if "legs" not in t else "swap " + " x ".join(l["kind"] for l in sorted(t["legs"], key=lambda l: -l["side"])), t["side"], t["notional"], t["maturity_days"], t["level"], t.get("tenor"), t.get("average_days"),
-                                                  *((t.get("extinguisher") or {}).get(c) for c in ("reference", "joint", "recovery", "fx_jump")), t.get("pair"), t.get("quantity"), t.get("fixed_fx"), t.get("level2"), t.get("barrier"), t.get("monitoring"))
+                                                  *((t.get("extinguisher") or {"joint": t.get("joint")}).get(c) for c in ("reference", "joint", "recovery", "fx_jump")), t.get("pair"), t.get("quantity"), t.get("fixed_fx"), t.get("level2"), t.get("barrier"), t.get("monitoring"))
                                                  for i, t in enumerate(r["trades"])])
             rows += insert(con, "quote_events", [(d, q, i, e["at"], e["type"], e["user"], e.get("version"), e.get("basis"), e.get("fva"),
                                                   e.get("model_mean"), e.get("reason") or e.get("error"), e.get("valid_until"),

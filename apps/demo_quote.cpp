@@ -39,6 +39,7 @@
 //  --commodities ARQ.csv: commodities em dolar (commodity.hpp). Produtos: ndf_, call_ e put_ + cmd (strike em R$), cmdus (strike em US$) ou cmdq
 //    (quanto; `fixed_fx` = R$ por US$ do contrato, padrao o dolar de hoje); + _asian para a media, e + _last se ela e convertida pela PTAX final.
 //    `pair` = BRENTBRL; o notional e em R$, ao preco de hoje
+//  --cds ARQ.csv: referencias de CDS (cds.hpp). Produto `cds`: `pair` = a referencia, `level` = spread, `joint` = chance de ela quebrar junto com o cliente; lado +1 compra protecao
 //  --pfe-fx-drift carry|zero: cambio do PFE anda pelo diferencial de juros (padrao) ou fica parado em media
 //    --rates-vol pca|hw1|hw2|hw3: vol das curvas; hwJ = Hull-White de J fatores ajustado a PCA (hull_white_vol.hpp)
 //  --credit-curves ARQ.csv (rating,tenor,spread_bp): ver tools/anbima_curvas.py
@@ -53,6 +54,7 @@
 
 #include "json_export.hpp"
 #include "qf/xasset/barrier_smile.hpp"
+#include "qf/xasset/cds.hpp"
 #include "qf/xasset/commodity.hpp"
 #include "qf/xasset/currency.hpp"
 #include "qf/xasset/explain_sample.hpp"
@@ -197,6 +199,20 @@ static QuoteTrade make_commodity(const std::vector<std::string>& c, std::size_t 
     const std::string name = std::string(!option ? asian ? "NDF asiático" : "Termo" : d.pay == CommodityPay::Call ? "Call" : "Put") + (option && asian ? " asiática" : "") + (quanto ? " quanto de " : " de ") + m.commodities.at(pair).name +
                              (brl ? ", strike em R$" : ", strike em US$") + (quanto ? std::string(", câmbio fixo ") + fixed : "") + (asian ? ", média de " + std::to_string(static_cast<int>(n)) + (n == 1.0 ? " dia" : " dias") : "") + (d.final_ptax ? ", PTAX final" : "");
     return {make(level), name, N, T, {}};
+}
+
+static QuoteTrade make_cds(const std::vector<std::string>& c, std::size_t k, const GenericMarket& m, double& level) {
+    const std::string id = "NOVO" + std::to_string(k + 1), &ref = c[11], who = "trade " + std::to_string(k + 1);
+    const double side = number(c[1]), N = number(c[2]), days = number(c[3]), joint = c[8].empty() ? 0.0 : number(c[8]);
+    if ((side != 1.0 && side != -1.0) || !(N > 0.0) || days != std::floor(days) || days < 5.0 || days > 1512.0) throw std::invalid_argument(who + ": lado +1/-1, notional > 0, prazo de 5 dias uteis a 6 anos");
+    if (!m.credits.count(ref)) throw std::invalid_argument(who + ": a referencia " + ref + " nao esta no mercado de hoje");
+    if (!c[7].empty() || !c[9].empty() || !c[10].empty()) throw std::invalid_argument(who + ": CDS nao combina com extinguisher");
+    const CreditInfo& i = m.credits.at(ref);
+    const int T = static_cast<int>(days);
+    level = c[4].empty() ? cds_legs(m, ref, T).par() : number(c[4]);
+    if (!(level > 0.0 && level < 1.0)) throw std::invalid_argument(who + ": spread entre 0 e 10000 bp");
+    const double fx = i.pair.empty() ? 1.0 : fx_pair(m, i.pair).S0;
+    return {cds_on(id, m, ref, side * N / fx, level, T, joint), "CDS de " + ref + (i.pair.empty() ? ", em R$" : ", em " + currency(i.pair)), N, days / kDaysPerYear, {}};
 }
 
 // Europeia, collar, spread e digital de câmbio. O fixing é 2 dias antes do pagamento, como no NDF
@@ -443,7 +459,7 @@ static void csa_terms(json::Writer& w, const std::optional<qf::xa::Csa>& c) {
 }
 
 static int run(int argc, char** argv) {
-    std::string universe, request, out, set_id, new_rating, csa = "none", curves, market, market_pfe, swaps, rates_vol = "pca", fx_drift = "carry", currencies, commodities, smile;
+    std::string universe, request, out, set_id, new_rating, csa = "none", curves, market, market_pfe, swaps, rates_vol = "pca", fx_drift = "carry", currencies, commodities, smile, cds;
     Shock adj;
     int day = 11;
     double client_jump = 0.0;
@@ -464,6 +480,7 @@ static int run(int argc, char** argv) {
         else if (a == "--currencies") currencies = v;
         else if (a == "--commodities") commodities = v;
         else if (a == "--smile") smile = v;
+        else if (a == "--cds") cds = v;
         else if (a == "--pfe-fx-drift") fx_drift = v;
         else if (a == "--swaps") swaps = v;
         else if (a == "--credit-curves") curves = v;
@@ -528,6 +545,7 @@ static int run(int argc, char** argv) {
     };
     if (!currencies.empty()) extend([&](GenericMarket m, bool h) { return add_currencies(std::move(m), currencies, nullptr, h); });
     if (!commodities.empty()) extend([&](GenericMarket m, bool h) { return add_commodities(std::move(m), commodities, h); });
+    if (!cds.empty()) extend([&](GenericMarket m, bool h) { return add_references(std::move(m), cds, h); });
     if (!smile.empty()) s.market = add_smiles(std::move(s.market), read_smiles(smile));  // só no apreçamento: o PFE simula sem ele
     if (fx_drift == "zero") {
         if (!s.pfe) s.pfe = real_world(s.market, s.market);
@@ -570,6 +588,21 @@ static int run(int argc, char** argv) {
                     w.key("spot_usd") = i.spot_usd;
                     w.key("spot") = s.market.scalars[s.market.scalar(pair)].S0;
                     w.key("last_quote") = i.last_quote;
+                }
+            }
+            w.key("cds_file") = cds.empty() ? "" : std::filesystem::path(cds).filename().string();
+            {
+                w.key("credits");
+                auto a = w.array();
+                for (const auto& [name, i] : s.market.credits) {
+                    auto p = w.object();
+                    w.key("name") = name;
+                    w.key("currency") = i.pair.empty() ? "R$" : currency(i.pair);
+                    w.key("recovery") = i.recovery;
+                    w.key("last_quote") = i.last_quote;
+                    w.key("quotes");
+                    auto q = w.array();
+                    for (const auto& [t, x] : i.quotes) w.value(std::vector<double>{t, x});
                 }
             }
             w.key("max_days") = (s.market.curves[s.market.curve("DI")].f0.size() - 1) * kDaysPerBucket;
@@ -619,6 +652,11 @@ static int run(int argc, char** argv) {
         if (!fx_option && !r[13].empty()) throw std::invalid_argument("trade " + std::to_string(trades.size() + 1) + ": segundo strike so em collar e spread");
         if ((!r[14].empty() || (!r[15].empty() && r[0].compare(0, 9, "lookback_") != 0)) && r[0].find("_in_usd") == std::string::npos && r[0].find("_out_usd") == std::string::npos) throw std::invalid_argument("trade " + std::to_string(trades.size() + 1) + ": barreira so em knock-in e knock-out");
         solved.emplace_back();
+        if (r[0] == "cds") {
+            trades.push_back(make_cds(r, trades.size(), s.market, level));
+            levels.push_back(level), second.push_back(0.0);
+            continue;
+        }
         const auto par = read_extinguisher(r, s, set, true);
         auto extinguish = [&] {
             QuoteTrade& t = trades.back();
@@ -670,6 +708,16 @@ static int run(int argc, char** argv) {
                 shocks.push_back(k);
             } catch (const std::domain_error&) {}
         }
+    if (std::any_of(trades.begin(), trades.end(), [](const auto& t) { return t.trade.reference.has_value(); })) {
+        double most = 0.0;  // o que o trader mais precisa ver num CDS: quanto do CVA e a referencia quebrar junto com o cliente
+        for (const auto& t : trades)
+            if (t.trade.reference) most = std::max(most, t.trade.reference->joint);
+        Shock wider, none, more;
+        wider.name = "Spread das referências +50%", wider.reference_pct = 50.0;
+        none.name = "Referência nunca quebra junto com o cliente", none.joint = 0.0;
+        more.name = "Quebra conjunta +10 pontos", more.joint = std::min(most + 0.10, 1.0);
+        shocks.push_back(wider), shocks.push_back(none), shocks.push_back(more);
+    }
     const Quote q = price_quote(s, set, trades, cfg, shocks);
 
     json::Writer w;
@@ -797,6 +845,30 @@ static int run(int argc, char** argv) {
                 w.key("quanto_future_dn") = quanto_future(s.market, pair, T) * std::exp(0.10 * usd.vol * sx * T);
                 w.key("vol") = x.vol;
                 w.key("vol_pfe") = s.pfe ? s.pfe->spot_vol.at(pair).first : x.vol;
+            }
+        }
+        {
+            w.key("credits");
+            auto a = w.array();
+            for (std::size_t k = 0; k < trades.size(); ++k) {
+                const GenericTrade& t = trades[k].trade;
+                if (!t.reference) continue;
+                const CreditInfo& i = s.market.credits.at(t.reference->curve);
+                const double fx = i.pair.empty() ? 1.0 : fx_pair(s.market, i.pair).S0;
+                const auto l = cds_legs(s.market, t.reference->curve, static_cast<int>(std::lround(trades[k].maturity * kDaysPerYear)));
+                auto c = w.object();
+                w.key("name") = t.reference->curve;
+                w.key("currency") = i.pair.empty() ? "R$" : currency(i.pair);
+                w.key("side") = number(rows[k][1]);
+                w.key("recovery") = i.recovery;
+                w.key("vol") = i.vol;
+                w.key("last_quote") = i.last_quote;
+                w.key("maturity") = trades[k].maturity;
+                w.key("par") = l.par();
+                w.key("level") = levels[k];
+                w.key("default_prob") = 1.0 - std::exp(-curve_integral(s.market.curves[s.market.curve(t.reference->curve)].f0, trades[k].maturity));
+                w.key("joint") = t.reference->joint;
+                w.key("payoff") = t.reference->payoff * fx;  // em R$, se a referencia quebrar hoje; com sinal
             }
         }
         w.key("mtm_before") = q.mtm_before;

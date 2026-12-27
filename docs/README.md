@@ -44,6 +44,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | [americana.md](conceitos/americana.md) | Exercício em qualquer dia: fórmula em vez de regressão, a fronteira de exercício e por que ela não pode ser congelada nos bumps |
 | [swaps_e_curvas_reais.md](arquitetura/swaps_e_curvas_reais.md) | Swaps longos com cronograma, curvas de DI, DAP, cupom e SOFR da B3 e casos de teste |
 | [asiaticas.md](conceitos/asiaticas.md) | NDF e opção sobre a média, com strike fixo ou flutuante: por que não precisam de AMC nem de grade diária, Levy e média em andamento |
+| [cds.md](conceitos/cds.md) | CDS de um nome: hazard da referência como curva do HJM, os três estados no default do cliente e o wrong-way risk da quebra conjunta |
 | [extinguisher.md](conceitos/extinguisher.md) | swap que acaba com o default do cliente ou de um terceiro: preço, CVA, colateral e choque comum |
 
 ### Dólar, outras moedas e commodities

@@ -120,7 +120,7 @@ def main():
         why = "Falta compilar: cmake --build build --config Release"
     else:
         try:
-            desk = xva_quotes.Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *xva_quotes.market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile)
+            desk = xva_quotes.Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *xva_quotes.market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile, a.cds)
         except (OSError, RuntimeError) as e:
             why = f"A calculadora de cotação falhou: {e}"
     server = xva_http.serve(a.port, handler(desk, why, Path(a.db), Path(a.db).resolve().parent, keys))

@@ -39,7 +39,9 @@ struct Shock {
     double default_fx_pct = 0.0;          // salto a mais do dólar no default do cliente (compõe com o que já houver)
     double commodity_pct = 0.0;           // relativo, no preço em dólar de todas as commodities
     double commodity_corr = 0.0;          // somado à correlação entre o preço em dólar de cada commodity e o dólar
-    bool market() const { return rates_bp != 0.0 || fx_pct != 0.0 || vol_pct != 0.0 || commodity_pct != 0.0 || commodity_corr != 0.0; }
+    double reference_pct = 0.0;           // CDS: relativo, na hazard de todas as referências (quase o mesmo que no spread)
+    std::optional<double> joint = {};     // CDS: no lugar da chance de a referência quebrar junto com o cliente
+    bool market() const { return reference_pct != 0.0 || rates_bp != 0.0 || fx_pct != 0.0 || vol_pct != 0.0 || commodity_pct != 0.0 || commodity_corr != 0.0; }
 };
 // Correlação entre c (US$) e o dólar X, somada de `by`. A vol de c e as correlações dela com os outros fatores ficam: muda
 // a vol do preço em reais C = c X, que o motor simula, e as correlações de C
@@ -69,6 +71,8 @@ inline Snapshot shocked(Snapshot s, const Shock& k) {
     for (auto& c : s.market.curves) {
         if (c.name == s.market.numeraire)
             for (double& f : c.f0) f += k.rates_bp * 1e-4;
+        if (!c.credit_of.empty())
+            for (double& f : c.f0) f *= 1.0 + 0.01 * k.reference_pct;
         for (auto& row : c.vol)
             for (double& v : row) v *= 1.0 + 0.01 * k.vol_pct;
     }
@@ -88,6 +92,12 @@ inline GenericNettingSet with_default_jump(GenericNettingSet s, const Shock& k) 
     if (k.default_fx_pct == 0.0) return s;
     if (s.fx_jump.scalar.empty()) s.fx_jump.scalar = "USDBRL";
     s.fx_jump.size = (1.0 + s.fx_jump.size) * (1.0 + 0.01 * k.default_fx_pct) - 1.0;
+    return s;
+}
+
+inline GenericNettingSet with_joint(GenericNettingSet s, const Shock& k) {
+    for (auto& t : s.trades)
+        if (k.joint && t.reference) t.reference->joint = *k.joint;
     return s;
 }
 
@@ -258,8 +268,8 @@ inline Quote price_quote(const Snapshot& market, RatedSet set, const std::vector
         const Snapshot s = shocked(market, k);
         const std::string& rating = k.rating.empty() ? set.rating : k.rating;
         auto value = [&](const RatedSet& n, const GenericResult& r) {
-            const GenericEngine e = set_engine(s, s.market, rating, with_default_jump(n.set, k), plain);
-            return k.market() || k.default_fx_pct != 0.0 || (!k.rating.empty() && credit_dependent(n.set)) ? va4(e.run()) : va4(integrate(r, e.xva_curves()).total);
+            const GenericEngine e = set_engine(s, s.market, rating, with_joint(with_default_jump(n.set, k), k), plain);
+            return k.market() || (k.joint && has_reference(n.set)) || k.default_fx_pct != 0.0 || (!k.rating.empty() && credit_dependent(n.set)) ? va4(e.run()) : va4(integrate(r, e.xva_curves()).total);
         };
         Va4 v = value(with, a.r);
         if (existing) v = v - value(set, b->r);

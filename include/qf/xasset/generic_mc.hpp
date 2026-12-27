@@ -116,6 +116,10 @@ struct CurveRiskFactors {
     // Curva derivada: forward = base + spread, sem fator estocástico próprio
     std::string base_curve;
     std::vector<double> spread;
+    // HAZARD DE UMA REFERÊNCIA DE CDS (cds.hpp): f0 são as hazards a termo, e esta é a curva de juros da moeda do CDS. O drift
+    // passa a ser o da curva com risco (juros + hazard) menos o dos juros: assim todo pagamento condicionado à sobrevivência
+    // continua martingal, com hazard e juros correlacionados
+    std::string credit_of;
 
     bool derived() const { return !base_curve.empty(); }
     std::size_t tenors() const { return derived() ? spread.size() : f0.size(); }
@@ -296,6 +300,13 @@ struct SmileSurface {
         return interpolate(slices.back().x, slices.back().r, x);
     }
 };
+// Referência de CDS (cds.hpp). A hazard é a curva de mesmo nome
+struct CreditInfo {
+    std::string currency, pair;  // curva de juros da moeda; câmbio contra o numerário (vazio: a moeda é a do numerário)
+    double recovery = 0.4, vol = 0.0;
+    double last_quote = 0.0;     // anos: depois disto a hazard é a do último trecho
+    std::vector<std::pair<double, double>> quotes = {};  // (anos, spread) de hoje
+};
 struct GenericMarket {
     std::string numeraire;  // curva da conta corrente
     std::vector<CurveRiskFactors> curves;
@@ -305,6 +316,7 @@ struct GenericMarket {
     std::string vol_kept;    // com vol_source = "implicita": fatores sem cotação de opção, que ficaram com a histórica
     std::map<std::string, CurrencySource> currency_source;  // por par; quem tem curva própria não aparece
     std::map<std::string, CommodityInfo> commodities;       // por par ("BRENTBRL"). Não são câmbio, embora usem o mesmo drift
+    std::map<std::string, CreditInfo> credits;              // referências de CDS, pelo nome da curva de hazard
     std::map<std::string, SmileSurface> smiles;             // por ativo; a commodity em US$, pelo código. Ver smile.hpp
     // SIMULAR COM UMA VOL, APREÇAR COM OUTRA (PFE). As vols e correlações acima movem os cenários. Com `pricing`, o valor
     // futuro de opções e as convexidades usam as dele. Mesmas curvas e ativos, na mesma ordem. Só para SensMode::None.
@@ -397,6 +409,9 @@ struct GenericFlow {
     std::optional<Barrier> barrier;      // só na opção europeia sobre um ativo
     std::optional<Lookback> lookback;    // idem
     bool american = false;               // idem: exercício em qualquer dia até o fixing. Depois de exercida, tire o trade da carteira
+    std::string credit;                  // curva de hazard: só paga se a referência estiver viva em t_alive. Fluxo fixo; com `scalar`, em moeda estrangeira
+    double t_alive = 0.0;
+    bool cash = false;                   // já devido: vale amount (x câmbio) em qualquer data até t_pay
     double vol_scale = 1.0;              // opção: vol do strike / vol no dinheiro. O motor preenche, se o mercado tem smile
 };
 
@@ -519,6 +534,16 @@ struct Extinguisher {
     bool own() const { return name.empty(); }
 };
 
+// CDS: a hazard da referência é estocástica (uma curva do mercado, CurveRiskFactors::credit_of). O trade vale o que está nos
+// fluxos enquanto ela vive, acaba quando ela quebra, e se ela quebrar JUNTO com o cliente passa a valer `payoff`.
+//   joint   como em Extinguisher: parte dos defaults do cliente que derruba também a referência. É o wrong-way risk do CDS
+//   payoff  a proteção, com sinal: +(1 - recuperação) x notional para quem comprou. Em `scalar`, se em moeda estrangeira
+struct CreditReference {
+    std::string curve;
+    double joint = 0.0, payoff = 0.0;
+    std::string scalar;
+};
+
 struct GenericTrade {
     std::string id;
     std::vector<GenericFlow> flows;
@@ -526,6 +551,7 @@ struct GenericTrade {
     std::optional<Csa> csa;  // CSA próprio (sem valor: o do netting set, se houver)
     std::vector<GenericFloatLeg> floats;
     std::optional<Extinguisher> extinguisher;
+    std::optional<CreditReference> reference;
 };
 
 
@@ -813,7 +839,7 @@ void split_periods(const GenericTrade& t, const std::string& numeraire, F&& f) {
     };
     auto piece = [&] {
         GenericTrade x;
-        x.id = t.id, x.csa = t.csa, x.extinguisher = t.extinguisher;
+        x.id = t.id, x.csa = t.csa, x.extinguisher = t.extinguisher, x.reference = t.reference;
         return x;
     };
     for (const auto& q : t.flows) {
@@ -850,7 +876,10 @@ inline bool has_extinguisher(const GenericNettingSet& s) {
     return std::any_of(s.trades.begin(), s.trades.end(), [](const GenericTrade& t) { return t.extinguisher.has_value(); });
 }
 // O crédito muda os perfis de exposição, e não só os pesos? Então não basta reintegrar.
-inline bool credit_dependent(const GenericNettingSet& s) { return s.fx_jump.on() || !s.references.empty() || has_extinguisher(s); }
+inline bool has_reference(const GenericNettingSet& s) {
+    return std::any_of(s.trades.begin(), s.trades.end(), [](const GenericTrade& t) { return t.reference.has_value(); });
+}
+inline bool credit_dependent(const GenericNettingSet& s) { return s.fx_jump.on() || !s.references.empty() || has_extinguisher(s) || has_reference(s); }
 
 // =============================================================================
 //  2. O motor
@@ -866,6 +895,7 @@ public:
                     for (auto& f : t.flows) f.vol_scale = smile_scale(pm, f);
         make_worlds();
         validate_market();
+        validate_credit();
         compile_dates_and_groups();
         compile_factors();
         compile_trades();
@@ -1177,7 +1207,7 @@ private:
     };
 
     // ---- trade compilado -------------------------------------------------------
-    enum class FlowKind : std::uint8_t { Fixed, Scalar, Option, Log, Asian, Ratio, Daily };
+    enum class FlowKind : std::uint8_t { Fixed, Scalar, Option, Log, Asian, Ratio, Daily, Credit, Cash };  // Credit: s_dom é o slot da hazard
     struct Flow {
         FlowKind kind = FlowKind::Fixed;
         bool fx = false;       // forward pela razão de títulos (senão, e^{mu (T-t)})
@@ -1375,6 +1405,8 @@ private:
         };
         std::vector<T> init;                  // saldo inicial de cada grupo
         std::vector<Margin> margin;           // [exposição][grupo]
+        std::vector<T> weight;                // [netting set]: World::Path na data corrente
+        std::vector<double> path;             // [exposição][netting set]: o mesmo, guardado para refazer o saldo
         std::vector<double> net, fnet, disc;  // E [exposição][netting set], F [exposição][funding], D [exposição]
         std::vector<std::uint32_t> first;     // primeiro fluxo ainda por pagar de cada trade
         std::vector<T> lnBp;                  // [proj_][nó]: conta que capitaliza a curva de projeção
@@ -1498,6 +1530,14 @@ private:
         std::size_t book = 0;
         std::vector<double> cva, other;       // [data], preenchidos por compile_weights
         std::vector<char> state;              // por referência do netting set: 0 vive, 1 junto, 2 já quebrou
+        // Referência de CDS: a chance de estar viva muda de cenário para cenário, S = exp(-hazard acumulada nele). O peso é
+        // S e^{C} nos mundos em que ela chega viva e 1 - S e^{C} no outro; C: choque comum acumulado, que não houve se o cliente vive
+        struct Path {
+            std::uint32_t proj = 0, curve = 0;  // conta em proj_ e curva
+            bool gone = false;
+            std::vector<double> common;         // [data]: C
+        };
+        std::vector<Path> paths;
     };
     struct Role {               // de um trade num mundo
         double share = 1.0;     // parte do valor que entra na exposição
@@ -1507,6 +1547,7 @@ private:
     struct Reference {
         Extinguisher x;
         bool joint_world = false;
+        std::string curve = {};  // referência de CDS: a hazard dela é simulada
     };
     static std::vector<double> merged_edges(const StepCurve& a, const StepCurve& b) {
         std::vector<double> e = a.edges;
@@ -1642,6 +1683,25 @@ private:
             for (const auto& x : ns.references) note(x, "Netting set " + ns.id, ns.csa.has_value());
             for (const auto& t : ns.trades)
                 if (t.extinguisher) note(*t.extinguisher, "Trade " + t.id, ns.csa || t.csa);
+            for (const auto& t : ns.trades) {
+                if (!t.reference) continue;
+                const auto& q = *t.reference;
+                auto bad = [&](const std::string& m) { return std::invalid_argument("Trade " + t.id + ": referencia de credito " + m); };
+                if (cfg_.funding == FundingScope::Portfolio) throw bad("pede FundingScope::NettingSet");
+                if (t.extinguisher) throw bad("nao combina com extinguisher");
+                const auto& cv = mkt_.curves[mkt_.curve(q.curve)];
+                if (cv.credit_of.empty() || cv.derived()) throw bad("pede uma curva de hazard: " + q.curve);
+                if (!(q.joint >= 0.0 && q.joint <= 1.0)) throw bad("com joint fora de 0 a 1");
+                Extinguisher x;
+                x.name = "CDS:" + q.curve, x.joint = q.joint;
+                for (std::size_t j = 0; j < cv.f0.size(); ++j) {  // a de hoje: só limita o choque comum
+                    if (j) x.hazard.edges.push_back(j / 12.0);
+                    x.hazard.values.push_back(cv.f0[j]);
+                }
+                const auto [it, fresh] = at.emplace(x.name, refs.size());
+                if (fresh) refs.push_back({x, q.joint > 0.0, q.curve});
+                if (refs[it->second].x.joint != q.joint) throw bad(q.curve + " com dois valores de joint no netting set");
+            }
             if (refs.size() > 3) throw std::invalid_argument("Netting set " + ns.id + ": no maximo 3 referencias de credito");
             std::size_t n = 1;
             for (std::size_t k = 0; k < refs.size(); ++k) n *= 3;
@@ -1664,8 +1724,19 @@ private:
                     return false;
                 };
                 for (const auto& t : ns.trades) {
-                    const char st = t.extinguisher ? w.state[at.at(t.extinguisher->name)] : char(0);
+                    const char st = t.reference ? w.state[at.at("CDS:" + t.reference->curve)] : t.extinguisher ? w.state[at.at(t.extinguisher->name)] : char(0);
                     if (st == 2) continue;
+                    if (st == 1 && t.reference) {  // colateral de antes do default, exposição de depois: a proteção vence na hora
+                        if (ns.csa || t.csa) roles.push_back({0.0, true, true}), out.trades.push_back(t);
+                        GenericTrade due;
+                        due.id = t.id;
+                        GenericFlow f;
+                        f.curve = mkt_.numeraire, f.amount = t.reference->payoff, f.scalar = t.reference->scalar, f.cash = true;
+                        for (const auto& q : t.flows) f.t_pay = std::max(f.t_pay, q.t_pay);
+                        due.flows.push_back(std::move(f));
+                        roles.push_back({1.0, false, false}), out.trades.push_back(std::move(due));
+                        continue;
+                    }
                     GenericTrade x = t.extinguisher ? surviving(t, refs[at.at(t.extinguisher->name)].x) : t;
                     if (st == 1) {  // a recovery é sobre o valor de antes
                         roles.push_back({t.extinguisher->recovery, true, true});
@@ -1744,8 +1815,15 @@ private:
             w.cva.assign(E, 1.0), w.other.assign(E, 1.0);
             for (std::size_t r = 0; r < refs.size(); ++r) {
                 const StepCurve &hc = book_[w.book].hazard, &hr = refs[r].x.hazard, both = common_shock(hc, refs[r].x);
+                const bool path = !refs[r].curve.empty();
+                if (path) {
+                    const std::size_t c = mkt_.curve(refs[r].curve);
+                    typename World::Path p{proj_of(c), static_cast<std::uint32_t>(c), w.state[r] == 2, {}};
+                    for (std::size_t e = 0; e < E; ++e) p.common.push_back(both.integral(t_[e]));
+                    w.paths.push_back(std::move(p));
+                }
                 for (std::size_t e = 0; e < E; ++e) {
-                    const double q = std::exp(both.integral(t_[e]) - hr.integral(t_[e])), dc = hc.integral(t_[e + 1]) - hc.integral(t_[e]);
+                    const double q = path && w.state[r] == 2 ? 0.0 : path ? 1.0 : std::exp(both.integral(t_[e]) - hr.integral(t_[e])), dc = hc.integral(t_[e + 1]) - hc.integral(t_[e]);
                     const double k = dc > 0.0 ? std::clamp((both.integral(t_[e + 1]) - both.integral(t_[e])) / dc, 0.0, 1.0) : 0.0;
                     // sem mundo próprio, quebrar junto é o mesmo que já ter quebrado
                     const double joint = q * k;
@@ -1834,6 +1912,16 @@ private:
         }
     }
 
+    // A hazard de um CDS em dólar está na medida do dólar, como os juros dele: leva o mesmo ajuste quanto
+    void validate_credit() {
+        for (auto& c : mkt_.curves) {
+            if (c.credit_of.empty()) continue;
+            const auto& r = mkt_.curves[mkt_.base_of(mkt_.curve(c.credit_of))];
+            if (c.derived() || !r.credit_of.empty() || &r == &c) throw std::invalid_argument("Curva de hazard " + c.name + ": credit_of e a curva de juros da moeda");
+            if (c.drift != CurveDrift::Discrete) throw std::invalid_argument("Curva de hazard " + c.name + ": so com drift calculado");
+            c.quanto_spot = r.quanto_spot;
+        }
+    }
     static int to_day(double t, const std::string& what) {
         const double d = t * kDaysPerYear;
         const int i = static_cast<int>(std::lround(d));
@@ -1908,6 +1996,7 @@ private:
                         add(f.t_pay);
                         if (f.t_fix) add(*f.t_fix);
                         if (f.t_reset) add(*f.t_reset);
+                        if (!f.credit.empty()) add(f.t_alive);
                     }
                     for (const auto& l : t.cdi) {
                         add(l.start);
@@ -1979,6 +2068,11 @@ private:
             for (const auto& t : ns.trades)
                 for (const auto& f : t.flows) {
                     use_curve(f.curve);
+                    if (!f.credit.empty()) {
+                        const std::size_t c = mkt_.curve(f.credit);
+                        use_curve(f.credit), use_curve(mkt_.curves[c].credit_of);
+                        proj_of(c);
+                    }
                     if (f.scalar.empty()) continue;
                     if (!f.per.empty()) {
                         const std::size_t y = mkt_.scalar(f.per);
@@ -2020,14 +2114,20 @@ private:
             // draw() já entrega os choques correlacionados, na ordem do mercado: aqui L = identidade.
             // Um fator novo no FIM do mercado não muda os anteriores (a Cholesky é triangular).
             // Fator de vol zero (moeda sem curva própria) vai para o fim: assim, somar uma moeda ao mercado não muda as outras.
-            std::vector<std::string> all, still;
+            // Pela mesma razão, as hazards de CDS vêm depois de tudo.
+            std::vector<std::string> all, still, credit;
             for (const auto& c : mkt_.curves)
                 for (std::size_t k = 0; !c.derived() && k < c.vol.size(); ++k) {
+                    if (!c.credit_of.empty()) {
+                        credit.push_back(c.factor_name(k));
+                        continue;
+                    }
                     const bool moves = std::any_of(c.vol[k].begin(), c.vol[k].end(), [](double v) { return v != 0.0; });
                     (moves ? all : still).push_back(c.factor_name(k));
                 }
             for (const auto& x : mkt_.scalars) all.push_back(x.name);
             all.insert(all.end(), still.begin(), still.end());
+            all.insert(all.end(), credit.begin(), credit.end());
             Lall_ = mkt_.corr.cholesky(all);
             n_all_ = all.size();
             for (const auto& f : factors_)
@@ -2098,6 +2198,13 @@ private:
         }
     }
 
+    // Conta que capitaliza a curva c, e a posição dela em proj_
+    std::uint32_t proj_of(std::size_t c) {
+        const auto it = std::find(proj_.begin(), proj_.end(), c);
+        const auto at = static_cast<std::uint32_t>(it - proj_.begin());
+        if (it == proj_.end()) proj_.push_back(c);
+        return at;
+    }
     double step_sigma(std::size_t x, std::size_t i) const { return sg_[sig_begin_[x] + seg_at_[x * nodes_.size() + i]]; }
     std::vector<double> own_correlation(std::size_t c) const {
         std::vector<std::string> own;
@@ -2156,6 +2263,9 @@ private:
         }
         std::vector<T> mu(B * Mact_, T(0.0));
         T prev(0.0);
+        // curva de hazard: |S_juros + S_hazard|^2 - |S_juros|^2 = |S_hazard|^2 + 2 S_juros . S_hazard
+        const std::size_t r = cv.credit_of.empty() ? c : mkt_.base_of(mkt_.curve(cv.credit_of)), Kr = r == c ? 0 : mkt_.curves[r].vol.size();
+        std::vector<T> Sr(Kr, T(0.0));
         for (std::size_t d = 1; d < Mact_; ++d) {
             T quad(0.0);
             std::fill(quanto.begin(), quanto.end(), T(0.0));
@@ -2165,6 +2275,10 @@ private:
             }
             for (std::size_t a = 0; a < K; ++a)
                 for (std::size_t b = 0; b < K; ++b) quad += S[a] * R[a * K + b] * S[b];
+            for (std::size_t a = 0; a < Kr; ++a) {
+                Sr[a] += vs.curve[r][a][d];
+                for (std::size_t b = 0; b < K; ++b) quad += Sr[a] * (2.0 * mkt_.corr.rho(mkt_.curves[r].factor_name(a), cv.factor_name(b))) * S[b];
+            }
             for (std::size_t b = 0; b < B; ++b) mu[b * Mact_ + d] = 0.5 * cv.h * (quad - prev) - quanto[b];
             prev = quad;
         }
@@ -2182,6 +2296,13 @@ private:
         for (std::size_t k = 0; k < K; ++k)
             for (std::size_t d = 1; d < Mact_; ++d) S[k * Mact_ + d] = S[k * Mact_ + d - 1] + cv.vol[k][d];
         std::vector<Vec> bS(K, Vec{});  // soma dos adjuntos de S_e, e >= d
+        const std::size_t r = cv.credit_of.empty() ? c : mkt_.base_of(mkt_.curve(cv.credit_of)), Kr = r == c ? 0 : mkt_.curves[r].vol.size();
+        std::vector<double> Sr(Kr * Mact_, 0.0), Rr(Kr * K);
+        std::vector<Vec> bSr(Kr, Vec{});
+        for (std::size_t a = 0; a < Kr; ++a) {
+            for (std::size_t d = 1; d < Mact_; ++d) Sr[a * Mact_ + d] = Sr[a * Mact_ + d - 1] + mkt_.curves[r].vol[a][d];
+            for (std::size_t b = 0; b < K; ++b) Rr[a * K + b] = mkt_.corr.rho(mkt_.curves[r].factor_name(a), cv.factor_name(b));
+        }
         const std::size_t B = mu_steps(c);
         std::vector<Vec> all(bmu, bmu + Mact_);  // a parte sem quanto é a mesma em todas as faixas
         for (std::size_t b = 1; b < B; ++b)
@@ -2189,9 +2310,16 @@ private:
         for (std::size_t d = Mact_; d-- > 1;) {
             Vec bq = all[d];
             if (d + 1 < Mact_) axpy4(bq, all[d + 1], -1.0);
+            for (std::size_t a = 0; a < Kr; ++a) {
+                double RS = 0.0;
+                for (std::size_t b = 0; b < K; ++b) RS += Rr[a * K + b] * S[b * Mact_ + d];
+                axpy4(bSr[a], bq, cv.h * RS);
+                axpy4(bvol[vol_begin_[r] + a * Mact_ + d], bSr[a], 1.0);
+            }
             for (std::size_t k = 0; k < K; ++k) {
                 double RS = 0.0;
                 for (std::size_t b = 0; b < K; ++b) RS += R[k * K + b] * S[b * Mact_ + d];
+                for (std::size_t a = 0; a < Kr; ++a) RS += Rr[a * K + k] * Sr[a * Mact_ + d];
                 axpy4(bS[k], bq, 0.5 * cv.h * 2.0 * RS);
                 Vec& out = bvol[vol_begin_[c] + k * Mact_ + d];
                 axpy4(out, bS[k], 1.0);
@@ -3288,6 +3416,27 @@ private:
                         const std::size_t c = mkt_.curve(f.curve);
                         want(c, o.pay);
                         if (pass == 1) o.s_pay = slot(c, o.pay);
+                        if (!f.credit.empty() || f.cash) {
+                            const bool fgn = !f.scalar.empty();
+                            if (f.option || !f.per.empty() || !f.average.empty() || f.t_fix || f.fixing || f.t_reset || f.reset_fixing || f.barrier || f.lookback || f.american || (!f.credit.empty() && (f.cash || !t.reference || t.reference->curve != f.credit)))
+                                throw std::invalid_argument("Trade " + t.id + ": fluxo de credito e fixo, de um trade com a mesma referencia");
+                            if (fgn && (!mkt_.scalars[mkt_.scalar(f.scalar)].drift.rate_differential || mkt_.curve(mkt_.scalars[mkt_.scalar(f.scalar)].drift.dom) != num))
+                                throw std::invalid_argument("Trade " + t.id + ": fluxo de credito pede cambio contra o numerario");
+                            if (!f.cash && (mkt_.curve(mkt_.curves[mkt_.curve(f.credit)].credit_of) != c || c != (fgn ? mkt_.curve(mkt_.scalars[mkt_.scalar(f.scalar)].drift.foreign) : num)))
+                                throw std::invalid_argument("Trade " + t.id + ": o desconto do fluxo de credito e a curva da moeda dele, a mesma da hazard");
+                            o.kind = f.cash ? FlowKind::Cash : FlowKind::Credit;
+                            if (fgn) o.x = static_cast<std::uint32_t>(mkt_.scalar(f.scalar)), o.phi = phi(o.x, f.t_pay);
+                            if (!f.cash) {
+                                if (f.t_alive > f.t_pay) throw std::invalid_argument("Trade " + t.id + ": t_alive <= t_pay");
+                                o.fix = to_day(f.t_alive, t.id) > 0 ? node_for(f.t_alive, t.id) : 0;
+                                const std::size_t h = mkt_.curve(f.credit);
+                                if (o.fix) want(h, o.fix);
+                                if (pass == 1 && o.fix) o.s_dom = slot(h, o.fix);
+                            }
+                            fl.push_back(o);
+                            tc.maturity = std::max(tc.maturity, o.pay);
+                            continue;
+                        }
                         if (!f.per.empty()) {
                             if (c != num) throw std::invalid_argument("Trade " + t.id + ": razao pede desconto na curva do numerario");
                             if (f.ratio_fx == RatioFx::Daily) {
@@ -4307,6 +4456,12 @@ private:
             const T& P = w.df[f.s_pay];
             if (f.kind == FlowKind::Fixed) {
                 v += P * f.a;
+            } else if (f.kind == FlowKind::Credit || f.kind == FlowKind::Cash) {
+                T c(f.a);
+                if (f.x != kNone) c = c * w.S[f.x * nodes_.size() + i];
+                if (f.kind == FlowKind::Credit) c = c * P;
+                if (i < f.fix) c = c * w.df[f.s_dom];
+                v += c;
             } else if (f.kind == FlowKind::Log) {
                 v += log_value(w, f, i);
             } else if (f.kind == FlowKind::Ratio) {
@@ -4657,6 +4812,13 @@ private:
                 dlnP(f.s_pay, P * f.a);
                 continue;
             }
+            if (f.kind == FlowKind::Credit || f.kind == FlowKind::Cash) {
+                const double v = f.a * (f.x != kNone ? w.S[f.x * N + i] : 1.0) * (f.kind == FlowKind::Credit ? P : 1.0) * (i < f.fix ? w.df[f.s_dom] : 1.0);
+                if (f.x != kNone) dlnS(f.x, i, v);
+                if (f.kind == FlowKind::Credit) dlnP(f.s_pay, v);
+                if (i < f.fix) dlnP(f.s_dom, v);
+                continue;
+            }
             if (f.kind == FlowKind::Log) {
                 dlog(f.log, log_value(w, f, i));
                 continue;
@@ -4796,6 +4958,26 @@ private:
         return from_csa() && (g.csa.rehypothecation || held < 0.0) ? 1.0 : 0.0;
     }
 
+    // Peso do mundo n em t_i. grad[p]: derivada em ln da sobrevivência de cada referência simulada
+    template <class T>
+    T path_weight(const Work<T>& w, std::size_t n, std::size_t e, std::size_t i, std::array<double, 3>* grad = nullptr) const {
+        const auto& paths = worlds_[n].paths;
+        T q(1.0);
+        std::array<double, 3> f{1.0, 1.0, 1.0}, d{};
+        for (std::size_t p = 0; p < paths.size(); ++p) {
+            const T s = aad::exp(paths[p].common[e] - w.lnBp[paths[p].proj * nodes_.size() + i]);
+            q = q * (paths[p].gone ? T(1.0 - s) : s);
+            f[p] = paths[p].gone ? 1.0 - value_of(s) : value_of(s), d[p] = paths[p].gone ? -value_of(s) : value_of(s);
+        }
+        if (grad)
+            for (std::size_t p = 0; p < paths.size(); ++p) {
+                (*grad)[p] = d[p];
+                for (std::size_t o = 0; o < paths.size(); ++o)
+                    if (o != p) (*grad)[p] *= f[o];
+            }
+        return q;
+    }
+
     template <class T>
     std::array<T, kMeasures> forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAdjoint* pa, PathDump* dump,
                                        float* pfe) const {
@@ -4810,6 +4992,8 @@ private:
             w.fnet.assign(expo_.size() * U, 0.0);
             w.disc.assign(expo_.size(), 0.0);
         }
+        w.weight.assign(N, T(1.0));
+        if (boundary) w.path.assign(expo_.size() * N, 1.0);
         if (dump) {
             dump->scenario = scenario;
             dump->z = w.z;
@@ -4842,6 +5026,17 @@ private:
             const T D = aad::exp(-w.lnB[i]);
             const double dv = value_of(D);
             Vec here{};  // valor desta data em cada medida: d/dlnB = -valor
+            // `raw`: o valor do mundo n sem o peso dele. A derivada do peso vai para a hazard acumulada: d ln S = -d G
+            auto weigh = [&](std::size_t n, const Vec& raw) {
+                if (!pa || !acc || worlds_[n].paths.empty()) return;
+                std::array<double, 3> dq{};
+                path_weight(w, n, e, i, &dq);
+                for (std::size_t p = 0; p < worlds_[n].paths.size(); ++p) {
+                    const auto& q = worlds_[n].paths[p];
+                    axpy4(acc->G[q.curve * nodes_.size() + i], raw, -dq[p]);
+                    if (pa->vega) axpy4(pa->vega->lnBp[q.proj * nodes_.size() + i], raw, -dq[p]);
+                }
+            };
             std::fill(fund.begin(), fund.end(), T(0.0));
             for (std::size_t g = 0; g < G; ++g) {
                 if (dump) record_margin(w, g, e, dump->margin[e * G + g]);
@@ -4851,6 +5046,12 @@ private:
             std::size_t g = 0;
             for (std::size_t n = 0; n < N; ++n) {
                 const std::size_t en = e * N + n;
+                const bool weighted = !worlds_[n].paths.empty();
+                if (weighted) w.weight[n] = path_weight(w, n, e, i);
+                const T Dn = weighted ? T(D * w.weight[n]) : D;
+                const double dn = weighted ? value_of(Dn) : dv;
+                if (boundary && weighted) w.path[en] = value_of(w.weight[n]);
+                Vec raw{};
                 T V(0.0);
                 for (std::uint32_t k = ns_begin_[n]; k < ns_begin_[n + 1]; ++k)
                     if (trades_[k].maturity > i) {
@@ -4864,26 +5065,27 @@ private:
                     E -= C;
                     if (fund_slope(groups_[g], c) != 0.0) F -= C;
                     if (c != 0.0 && s != 0.0) {  // C > 0: custo s_rec C;  C < 0: ganho -s_post |C|
-                        xva[kCol] += D * C * s;
-                        here[kCol] += dv * c * s;
+                        xva[kCol] += Dn * C * s;
+                        here[kCol] += dn * c * s, raw[kCol] += dv * c * s;
                     }
-                    if (acc) (c > 0.0 ? acc->rec : acc->post)[en] += dv * std::fabs(c);
+                    if (acc) (c > 0.0 ? acc->rec : acc->post)[en] += dn * std::fabs(c);
                 }
                 fund[fund_set(n)] += F;
                 const double ev = value_of(E), pos = std::max(ev, 0.0), neg = std::max(-ev, 0.0);
-                if (ev > 0.0) xva[kCva] += D * E * wt_.cva[en];
-                if (ev < 0.0 && wt_.dva[en] != 0.0) xva[kDva] -= D * E * wt_.dva[en];
-                here[kCva] += dv * pos * wt_.cva[en];
-                here[kDva] += dv * neg * wt_.dva[en];
+                if (ev > 0.0) xva[kCva] += Dn * E * wt_.cva[en];
+                if (ev < 0.0 && wt_.dva[en] != 0.0) xva[kDva] -= Dn * E * wt_.dva[en];
+                here[kCva] += dn * pos * wt_.cva[en], raw[kCva] = dv * pos * wt_.cva[en];
+                here[kDva] += dn * neg * wt_.dva[en], raw[kDva] = dv * neg * wt_.dva[en];
+                if (weighted) weigh(n, raw);
                 if (boundary) w.net[en] = ev;
                 if (pa) {
                     Vec& a = pa->wV[en];
-                    a[kCva] = ev > 0.0 ? dv * wt_.cva[en] : 0.0;
-                    a[kDva] = ev < 0.0 ? -dv * wt_.dva[en] : 0.0;
+                    a[kCva] = ev > 0.0 ? dn * wt_.cva[en] : 0.0;
+                    a[kDva] = ev < 0.0 ? -dn * wt_.dva[en] : 0.0;
                 }
                 if (acc) {
-                    acc->epe[en] += dv * pos;
-                    acc->ene[en] += dv * neg;
+                    acc->epe[en] += dn * pos;
+                    acc->ene[en] += dn * neg;
                 }
                 if (pfe && nodes_[i] % kDaysPerBucket == 0)
                     pfe[(n * n_pfe_ + static_cast<std::size_t>(nodes_[i] / kDaysPerBucket)) * cfg_.n_paths + scenario] =
@@ -4895,11 +5097,18 @@ private:
             }
             for (std::size_t u = 0; u < U; ++u) {
                 const double f = value_of(fund[u]), s = f > 0.0 ? wt_.borrow[e * U + u] : wt_.lend[e * U + u];
-                xva[kFva] += D * fund[u] * s;  // F > 0: custo s_b F;  F < 0: benefício -s_l |F|
-                here[kFva] += dv * f * s;
+                const bool weighted = cfg_.funding == FundingScope::NettingSet && !worlds_[u].paths.empty();
+                const double dn = weighted ? dv * value_of(w.weight[u]) : dv;
+                xva[kFva] += (weighted ? T(D * w.weight[u]) : D) * fund[u] * s;  // F > 0: custo s_b F;  F < 0: benefício -s_l |F|
+                here[kFva] += dn * f * s;
+                if (weighted) {
+                    Vec raw{};
+                    raw[kFva] = dv * f * s;
+                    weigh(u, raw);
+                }
                 if (boundary) w.fnet[e * U + u] = f;
-                if (pa) pa->wF[e * U + u] = dv * s;
-                if (acc) (f > 0.0 ? acc->epeF : acc->eneF)[e * U + u] += dv * std::fabs(f);
+                if (pa) pa->wF[e * U + u] = dn * s;
+                if (acc) (f > 0.0 ? acc->epeF : acc->eneF)[e * U + u] += dn * std::fabs(f);
             }
             if (boundary) w.disc[e] = dv;
             if (pa) {
@@ -4910,7 +5119,7 @@ private:
                     a[kCva] = -pa->wV[en][kCva];
                     a[kDva] = -pa->wV[en][kDva];
                     a[kFva] = -pa->wF[e * U + fund_set(groups_[g].ns)] * fund_slope(groups_[g], c);
-                    a[kCol] = dv * (c > 0.0 ? wt_.rec[en] : c < 0.0 ? wt_.post[en] : 0.0);
+                    a[kCol] = dv * value_of(w.weight[groups_[g].ns]) * (c > 0.0 ? wt_.rec[en] : c < 0.0 ? wt_.post[en] : 0.0);
                 }
                 if (acc)
                     for (std::size_t m = 0; m < kMeasures; ++m) acc->G[num_ * nodes_.size() + i][m] -= here[m];
@@ -5077,12 +5286,13 @@ private:
             }
             const std::size_t s = e * N + groups_[g].ns, u = e * n_fund_ + fund_set(groups_[g].ns);
             const double E = w.net[s] + m.after - held;
-            r.xva[kCva] += w.disc[e] * wt_.cva[s] * std::max(E, 0.0);
-            r.xva[kDva] += w.disc[e] * wt_.dva[s] * std::max(-E, 0.0);
-            r.xva[kCol] += w.disc[e] * held * (held > 0.0 ? wt_.rec[s] : wt_.post[s]);
+            const double D = w.disc[e] * w.path[s];
+            r.xva[kCva] += D * wt_.cva[s] * std::max(E, 0.0);
+            r.xva[kDva] += D * wt_.dva[s] * std::max(-E, 0.0);
+            r.xva[kCol] += D * held * (held > 0.0 ? wt_.rec[s] : wt_.post[s]);
             if (from_csa()) {
                 const double F = w.fnet[u] + m.after * fund_slope(groups_[g], m.after) - held * fund_slope(groups_[g], held);
-                r.xva[kFva] += w.disc[e] * F * (F > 0.0 ? wt_.borrow[u] : wt_.lend[u]);
+                r.xva[kFva] += D * F * (F > 0.0 ? wt_.borrow[u] : wt_.lend[u]);
             }
         }
         return r;

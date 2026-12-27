@@ -154,6 +154,13 @@ xva_apply_flags(tests_american)
 add_test(NAME american COMMAND tests_american)
 set_tests_properties(american PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
+# CDS de um nome (docs/conceitos/cds.md)
+add_executable(tests_cds tests/test_cds.cpp)
+target_link_libraries(tests_cds PRIVATE aadmc)
+xva_apply_flags(tests_cds)
+add_test(NAME cds COMMAND tests_cds)
+set_tests_properties(cds PROPERTIES WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
 # Lookback de cambio (docs/conceitos/lookback.md)
 add_executable(tests_lookback tests/test_lookback.cpp)
 target_link_libraries(tests_lookback PRIVATE aadmc)
@@ -253,6 +260,8 @@ if(Python3_Interpreter_FOUND)
              $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/fx_options_fluxo $<$<BOOL:${NODE_EXECUTABLE}>:${NODE_EXECUTABLE}>)
     add_test(NAME commodity_fluxo COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_commodity.py
              $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/commodity_fluxo $<$<BOOL:${NODE_EXECUTABLE}>:${NODE_EXECUTABLE}>)
+    add_test(NAME cds_fluxo COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_cds.py
+             $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/cds_fluxo $<$<BOOL:${NODE_EXECUTABLE}>:${NODE_EXECUTABLE}>)
     # Portal: menu, sessao e sigilo entre os perfis
     add_test(NAME xva_portal COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_xva_portal.py
              $<TARGET_FILE:demo_carteiras> $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/xva_portal)

@@ -175,10 +175,10 @@ inline HullWhiteVol fit_hull_white(const GenericMarket& m, const std::string& cu
 // Todas as curvas com vol própria, com até J fatores cada (nunca mais que os que a curva tem)
 inline GenericMarket hull_white_market(GenericMarket m, std::size_t J, std::map<std::string, HullWhiteVol>* params = nullptr, double years = 0.0) {
     std::vector<std::string> names;
-    for (const auto& c : m.curves) {  // curva sem vol (moeda de currency.hpp) fica como está
+    for (const auto& c : m.curves) {  // curva sem vol (moeda de currency.hpp) fica como está, e a hazard de um CDS já é de 1 fator
         bool any = false;
         for (const auto& row : c.vol) any = any || std::any_of(row.begin(), row.end(), [](double v) { return v != 0.0; });
-        if (!c.derived() && any) names.push_back(c.name);
+        if (!c.derived() && c.credit_of.empty() && any) names.push_back(c.name);
     }
     for (const auto& n : names) {
         const HullWhiteVol p = fit_hull_white(m, n, std::min(J, m.curves[m.curve(n)].vol.size()), {}, years);
