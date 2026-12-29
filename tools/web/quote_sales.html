@@ -48,7 +48,7 @@ const spotOf=p=>U.pairs.find(x=>x.pair===(p||"USDBRL")).spot,rate4=x=>nf(x<.1?6:
 function pairPick(changed){
   const sel=options(el("select"),U.pairs.map(p=>[p.pair,ccy(p.pair)+(p.source==="premissa"?" (premissa)":"")]),"USDBRL"),msg=el("p",{class:"sub",style:"margin:8px 0 0"}),pair=()=>sel.value==="USDBRL"?null:sel.value;
   sel.addEventListener("change",changed);
-  return{sel,node:field("Moeda",sel),msg,pair,note(T){const p=T&&pair(),o=p&&origin(U.pairs.find(x=>x.pair===p),T);msg.replaceChildren(...(o?[o.text+" "+jumpNote([p])]:[]));msg.style.display=o?"":"none";}};
+  return{sel,node:field("Moeda",sel),msg,pair,note(T){const p=T&&pair(),o=p&&origin(U.pairs.find(x=>x.pair===p),T);msg.replaceChildren(...(o?[o.text]:[]));msg.style.display=o?"":"none";}};
 }
 function swapForm(){
   const n=el("input",{size:"14",value:"100.000.000",inputmode:"decimal"}),fx=el("input",{size:"8",placeholder:nf(4).format(U.spot),inputmode:"decimal"}),val=()=>{try{return parse(n.value,"Notional");}catch{return null;}};
@@ -104,50 +104,52 @@ function simpleForm(products){
 }
 // Quem e o cliente: um netting set que ja existe (busca) ou um novo (rating e CSA)
 function clientForm(){
-  let picked=null,mode="old";const SHOW=8;
+  let picked=null,mode="new";const SHOW=8;
   const text=s=>`${s.id} ${s.book} ${s.rating} ${s.csa?"com csa ":""}${csaText(s.csa_terms)}`.toLowerCase(),name=s=>`${s.id} · ${s.book} · rating ${s.rating} · ${s.trades} trades`;
   const q=el("input",{type:"search",size:"44",placeholder:"nome, carteira, rating, “sem CSA”…","aria-label":"Buscar netting set"}),hits=el("div",{class:"hits"});
   const find=()=>{const w=q.value.toLowerCase().split(/\s+/).filter(Boolean);return U.sets.filter(s=>w.every(k=>text(s).includes(k)));};
   const pick=s=>{picked=s;draw();(s?hits.querySelector("button"):q).focus();};
   const draw=()=>{q.style.display=picked?"none":"";if(picked){hits.replaceChildren(el("div",{class:"picked"},el("div",{},el("b",{},name(picked)),el("p",{class:"sub"},csaText(picked.csa_terms))),el("button",{type:"button",class:"btn",onclick:()=>pick(null)},"Trocar")));return;}
+    if(!q.value.trim()){hits.replaceChildren(el("p",{class:"sub"},`Digite para buscar entre os ${U.sets.length} netting sets.`));return;}
     const f=find();hits.replaceChildren(...f.slice(0,SHOW).map(s=>el("button",{type:"button",class:"hit",onclick:()=>pick(s)},el("b",{},name(s)),el("span",{},csaText(s.csa_terms)))),el("p",{class:"sub"},!f.length?"Nenhum netting set com esse texto. Se o cliente ainda não opera, use “Cliente novo”.":f.length>SHOW?`Mais ${f.length-SHOW}: refine a busca.`:`${f.length} de ${U.sets.length} netting sets.`));};
-  q.addEventListener("input",draw);q.addEventListener("keydown",e=>{const f=find();if(e.key==="Enter"&&f.length===1)pick(f[0]);});
+  q.addEventListener("input",draw);q.addEventListener("keydown",e=>{const f=find();if(e.key==="Enter"&&q.value.trim()&&f.length===1)pick(f[0]);});
   const guess=new Set(U.ratings_extrapolated),rating=options(el("select"),[["","escolha…"],...U.ratings.map(r=>[r,r+(guess.has(r)?" (extrapolado)":"")])],""),
     csa=options(el("select"),[["","sem CSA"],["1","com CSA"]],""),inp=(v,ph)=>el("input",{size:"16",value:v,placeholder:ph||"",inputmode:"decimal"}),same="igual ao do cliente",
-    F={threshold_cpty:["Threshold do cliente (R$)",inp("0")],threshold_own:["Threshold nosso (R$)",inp("",same)],mta_cpty:["MTA do cliente (R$)",inp("500.000")],mta_own:["MTA nosso (R$)",inp("",same)],mpor_days:["MPOR (dias úteis)",inp("10")]},reuse=options(el("select"),[["1","pode ser reusado"],["","fica segregado"]],"1"),
+    F={threshold_cpty:["Threshold do cliente (R$)",inp("0")],threshold_own:["Threshold nosso (R$)",inp("",same)],mta_cpty:["MTA do cliente (R$)",inp("500.000")],mta_own:["MTA nosso (R$)",inp("",same)],mpor_days:["MPOR (dias úteis)",inp("10")]},reuse=options(el("select"),[["1","pode ser reusado"],["","fica segregado"]],"1"),margin=options(el("select"),Object.entries(MARGIN),"monthly"),
     posts=options(el("select"),[["both","bilateral: os dois"],["client","unilateral: só o cliente"],["own","unilateral: só nós"]],"both"),G=Object.fromEntries(Object.entries(F).map(([k,[n,i]])=>[k,field(n,i)])),reuseF=field("Colateral recebido",reuse),hint=el("p",{class:"sub",style:"flex-basis:100%"}),
-    terms=el("div",{class:"form",style:"display:none"},field("Quem entrega colateral",posts),...Object.values(G),reuseF,hint);
-  const used=k=>posts.value==="both"||!/_(own|cpty)$/.test(k)||k.endsWith(posts.value==="own"?"_own":"_cpty");
+    terms=el("div",{class:"form",style:"display:none"},field("Quem entrega colateral",posts),...Object.values(G),field("Frequência da margem",margin),reuseF,hint);
+  const fixedMpor=U.config?U.config.mpor_days:null;
+  const used=k=>k==="mpor_days"?fixedMpor==null:posts.value==="both"||!/_(own|cpty)$/.test(k)||k.endsWith(posts.value==="own"?"_own":"_cpty");
   const side=()=>{for(const k in G)G[k].style.display=used(k)?"":"none";reuseF.style.display=posts.value==="own"?"none":"";for(const k of["threshold_own","mta_own"])F[k][1].placeholder=posts.value==="own"?"":same;
-    hint.textContent={both:"",client:"Protege só a nós: o CVA cai. O DVA não cai, e sobe um pouco, porque devolvemos o colateral com o atraso do MPOR.",own:"Protege só o cliente: o DVA cai. O CVA não cai, e sobe um pouco, porque o colateral que entregamos volta com o atraso do MPOR."}[posts.value];};
+    hint.textContent={both:"",client:"Protege só a nós: o CVA cai. O DVA não cai, e sobe um pouco, porque devolvemos o colateral com o atraso do MPOR.",own:"Protege só o cliente: o DVA cai. O CVA não cai, e sobe um pouco, porque o colateral que entregamos volta com o atraso do MPOR."}[posts.value]+(fixedMpor==null?"":` MPOR de ${fixedMpor} dia${fixedMpor===1?" útil":"s úteis"}, definido na Configuração.`);};
   posts.addEventListener("change",side);side();
   csa.addEventListener("change",()=>{terms.style.display=csa.value?"":"none";});
   const old=el("div",{},q,hits),fresh=el("div",{},el("div",{class:"form"},field("Rating",rating),field("CSA",csa)),terms,
     el("p",{class:"sub",style:"margin-top:8px"},U.credit_file?`Chance de default pela curva de spread do rating, do arquivo ${U.credit_file}.`+(guess.size?` A fonte não publica ${[...guess].join(" e ")}: essas curvas são extrapoladas.`:""):"As curvas de default por rating são inventadas. Para usar as da ANBIMA, abra o servidor com --credit-curves."));
-  const tabs=[["old","Netting set que já existe"],["new","Cliente novo"]].map(([v,t])=>el("button",{type:"button",class:"btn",onclick:()=>{mode=v;look();}},t)),look=()=>{tabs.forEach((b,i)=>{const on=mode===["old","new"][i];b.className="btn"+(on?" main":"");b.setAttribute("aria-pressed",String(on));});old.style.display=mode==="old"?"":"none";fresh.style.display=mode==="new"?"":"none";};
+  const tabs=[["new","Cliente novo"],["old","Netting set que já existe"]].map(([v,t])=>el("button",{type:"button",class:"btn",onclick:()=>{mode=v;look();}},t)),look=()=>{tabs.forEach((b,i)=>{const on=mode===["new","old"][i];b.className="btn"+(on?" main":"");b.setAttribute("aria-pressed",String(on));});old.style.display=mode==="old"?"":"none";fresh.style.display=mode==="new"?"":"none";};
   look();draw();
-  return{node:el("div",{},el("div",{class:"form",style:"margin-bottom:12px"},...tabs),old,fresh),read(){
+  return{node:el("div",{},el("div",{class:"form",style:"margin-bottom:12px"},...tabs),fresh,old),read(){
     if(mode==="old"){if(!picked)throw new Error("Escolha o netting set, ou marque “Cliente novo”.");return{set:picked.id};}
     if(!rating.value)throw new Error("Escolha o rating do cliente novo.");
     if(!csa.value)return{set:null,rating:rating.value,csa:"none"};
-    const c={reuse:!!reuse.value,posts:posts.value};for(const[k,[n,i]]of Object.entries(F)){if(!used(k))continue;const v=parse(i.value,n);if(v==null&&(!k.endsWith("_own")||posts.value==="own"))throw new Error(`Preencha ${n}.`);if(v!=null)c[k]=v;}
+    const c={reuse:!!reuse.value,posts:posts.value,margin:margin.value};for(const[k,[n,i]]of Object.entries(F)){if(!used(k))continue;const v=parse(i.value,n);if(v==null&&(!k.endsWith("_own")||posts.value==="own"))throw new Error(`Preencha ${n}.`);if(v!=null)c[k]=v;}
     if(c.posts==="own")c.mta_cpty=c.mta_own;
     return{set:null,rating:rating.value,csa:c};}};
 }
 function newForm(){
-  const who=user(),note=el("input",{maxlength:"300",size:"44"}),jump=el("input",{size:"6",value:"0",inputmode:"decimal"}),jumpF=field("Dólar sobe se o cliente quebrar %",jump),party=clientForm(),rows=el("div"),R=[];jumpF.title="Vale para o netting set inteiro. Não muda o preço dos trades comuns, só o risco";
+  const who=user(),note=el("input",{maxlength:"300",size:"44"}),party=clientForm(),rows=el("div"),R=[];
   const step=(n,t)=>el("h2",{class:"step"},`${n}. ${t}`),ask=el("div"),more=el("button",{type:"button",class:"btn",onclick:()=>{more.style.display="none";choose();ask.querySelector("button").focus();}},"+ Incluir outra operação");
   const count=()=>{R.forEach((r,i)=>r.title.textContent=`Operação ${i+1} · ${r.name}`);go.disabled=!R.length;go.textContent=R.length>1?`Cotar as ${R.length} operações juntas`:"Cotar";};
   const add=([id,name,,products])=>{const f=products?simpleForm(products):swapForm(),title=el("b"),row={name,title,read:f.read},node=el("div",{class:"op"},el("div",{class:"ophead"},title,el("button",{type:"button",class:"btn",onclick:()=>{R.splice(R.indexOf(row),1);node.remove();count();if(!R.length)choose();}},"Remover")),f.node);R.push(row);rows.append(node);ask.replaceChildren();more.style.display="";count();node.querySelector("select,input").focus({preventScroll:true});};
   const choose=()=>{more.style.display="none";ask.replaceChildren(el("p",{class:"sub",style:"margin:4px 0 8px"},R.length?"Que tipo de operação incluir?":"Que tipo de operação?"),el("div",{class:"tools kinds"},...KINDS.filter(k=>!k[3]||!isCmd(k[3][0])||U.commodities.length).filter(k=>k[0]!=="cds"||U.credits.length).map(k=>el("button",{type:"button",class:"tool",onclick:()=>add(k)},el("strong",{},k[1]),el("p",{},k[2])))),...(R.length?[el("button",{type:"button",class:"btn",style:"margin-top:10px",onclick:()=>{ask.replaceChildren();more.style.display="";}},"Cancelar")]:[]));};
   const go=el("button",{type:"button",class:"btn main",onclick:async()=>{
-    const q=await act(go,"quotes",()=>({user:who.value,...party.read(),note:note.value,client_fx_jump:need(parse(jump.value,"Dólar sobe se o cliente quebrar"),"quanto o dólar sobe se o cliente quebrar"),trades:R.map((r,i)=>{try{return r.read();}catch(e){throw new Error(R.length>1?`Operação ${i+1}: ${e.message}`:e.message);}})}));if(q)open_(q.id);}});
+    const q=await act(go,"quotes",()=>({user:who.value,...party.read(),note:note.value,trades:R.map((r,i)=>{try{return r.read();}catch(e){throw new Error(R.length>1?`Operação ${i+1}: ${e.message}`:e.message);}})}));if(q)open_(q.id);}});
   choose();count();
-  return el("section",{class:"card",style:"margin-bottom:14px"},step(1,"Cliente"),party.node,step(2,"Operações"),rows,ask,el("div",{class:"form",style:"margin-top:12px"},more),step(3,"Pedido"),el("div",{class:"form"},field("Seu nome",who),jumpF,field("Observação para o trader",note),go));
+  return el("section",{class:"card",style:"margin-bottom:14px"},step(1,"Cliente"),party.node,step(2,"Operações"),rows,ask,el("div",{class:"form",style:"margin-top:12px"},more),step(3,"Pedido"),el("div",{class:"form"},field("Seu nome",who),field("Observação para o trader",note),go));
 }
 function detail(q){
   const T=q.priced||[],out=[el("div",{class:"filters"},el("h2",{},`${q.id} · ${client(q)}`),pill(q.status))];
-  if(q.status==="pricing")return[...out,el("p",{class:"sub"},"Calculando…")];
+  if(q.status==="pricing")return[...out,pricingClock(q)];
   if(q.status==="error")out.push(el("p",{class:"msg"},"Não foi possível calcular: "+q.error));
   if(q.status==="rejected")out.push(el("p",{class:"msg"},"Recusada pelo trader: "+q.reason));
   if(q.status==="expired")out.push(el("p",{class:"msg"},"A aprovação venceu. Peça uma recotação: o mercado mudou desde então."));
@@ -160,12 +162,15 @@ function detail(q){
   for(const p of U.pairs){const i=T.map((t,k)=>q.trades[k].pair===p.pair?t.maturity:0),o=Math.max(0,...i)&&origin(p,Math.max(...i));if(o)out.push(el("p",{class:"sub"},o.text));}
   for(const c of U.commodities){const t=farFuture(c,Math.max(0,...T.map((t,k)=>q.trades[k].pair===c.pair?t.maturity:0)));if(t)out.push(el("p",{class:"sub"},t));}
   for(const c of U.credits){const t=farCds(c,Math.max(0,...T.map((t,k)=>q.trades[k].pair===c.name?t.maturity:0)));if(t)out.push(el("p",{class:"sub"},t));}
+  if(q.timing)out.push(el("p",{class:"sub",style:"margin-bottom:10px"},tookText(q.timing)));
+  out.push(tradesCard(q,T,q.set?"Os valores abaixo são o efeito destas operações sobre o netting set que já existe":"Cliente sem operações"));
   if(q.csa&&q.csa!=="none")out.push(el("p",{class:"sub"},csaText(q.csa)));
   const ok=q.status==="approved"||q.status==="won";
   out.push(el("div",{class:"tiles"},ok?tile("Cobrar do cliente",compact(q.total),`${perBp(q.total,q)} · ${q.status==="won"?"fechada":"válida até "+hhmm(q.valid_until)}`,true):tile("Cobrar do cliente","—",q.status==="pending"?"falta o FVA, em análise pelo trader":"sem preço válido",true),
-    tile("CVA",compact(q.cva),perBp(q.cva,q)),tile("− DVA",compact(-q.dva),perBp(-q.dva,q)),tile("FVA",ok?compact(q.fva):"—",ok?`${perBp(q.fva,q)} · por ${q.approved_by}`:q.status==="pending"?"o trader ainda não liberou":""),tile("ColVA",compact(q.colva),perBp(q.colva,q))));
-  out.push(card("Trades",q.set?"Os valores acima são o efeito destes trades sobre o netting set que já existe":"Cliente sem operações",null,[["Produto","Nós","Notional","Prazo","Taxa, spread ou strike"],tradeRows(q,T)]),...flowCards(q));
-  out.push(el("p",{class:"note"},(q.adjusted?"O trader ajustou as premissas desta cotação. ":"")+"Valor negativo reduz a cobrança: os trades compensam risco que já existe no netting set."+(Math.abs(q.mtm_new)>1?` MtM dos trades, antes dos ajustes: ${compact(q.mtm_new)}.`:"")));
+    tile("CVA",compact(q.cva),perBp(q.cva,q)),tile("− DVA",compact(-q.dva),perBp(-q.dva,q)),tile("FVA",ok?compact(q.fva):"—",ok?`${perBp(q.fva,q)} · por ${q.approved_by}`:q.status==="pending"?"o trader ainda não liberou":""),tile("ColVA",compact(q.colva),perBp(q.colva,q)),mtmTile(q.mtm_new),q.pfe_peak==null?null:tile("Pico do PFE "+pctile(q.pfe_quantile),compact(q.pfe_peak),`em ${yr(q.pfe_when)} · só estes trades`)));
+  if(q.pfe_profile){const[t,v]=q.pfe_profile;out.push(card("Perfil do PFE "+pctile(q.pfe_quantile),`Quanto o cliente pode nos dever em cada data, R$: em ${pctile(q.pfe_quantile)} dos cenários, a exposição fica abaixo da linha. Só estes trades`+(q.csa&&q.csa!=="none"?", já com o CSA":""),
+    ()=>lines({w:900,x:t,unit:"R$",labels:false,pad:20,series:[{name:"PFE",color:css("--s1"),y:v,area:1}]}),[["t (anos)","PFE"],t.map((x,i)=>[nf(2).format(x),v[i]])]));}
+  out.push(el("p",{class:"note"},(q.adjusted?"O trader ajustou as premissas desta cotação. ":"")+"Valor negativo reduz a cobrança: os trades compensam risco que já existe no netting set."));
   return out;
 }
 (async()=>{try{U=await api("universe");$("subtitle").textContent=subtitle("Sales");$("form").replaceChildren(newForm());await refresh();setInterval(refresh,2000);}catch(e){$("problem").replaceChildren(el("p",{class:"msg"},e.message+". Use o endereço completo impresso pelo servidor."));}})();

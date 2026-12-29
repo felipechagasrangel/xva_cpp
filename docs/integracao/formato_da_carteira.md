@@ -37,9 +37,9 @@ Exemplo completo, com números inventados e todos os produtos: [data/carteira_ex
 | item | O que é | Se faltar |
 |---|---|---|
 | `data` | data da carteira, dia útil | erro |
-| `caminhos` | cenários do Monte Carlo, número par | 4000 |
+| `caminhos` | cenários do Monte Carlo, número par | 5000 |
 | `semente` | semente do sorteio | fixa |
-| `quantil_pfe` | `0.975` = 97,5% | 0.975 |
+| `quantil_pfe` | `0.95` = 95% | 0.95 |
 | `lgd_propria` | LGD do banco, para o DVA | 0.6 |
 | `fva_abate_colateral` | o colateral do CSA reduz o que se financia? | `sim` |
 | `ponderar_sobrevivencia` | os VAs contam só enquanto os dois lados estão vivos? | `sim` |
@@ -126,7 +126,8 @@ Spread sobre o CDI, em **bp**, de cada trecho. O último trecho fica com `ate_an
 | `csa` | `sim` ou `nao`. Com `nao`, todas as colunas de colateral ficam vazias |
 | `threshold_cliente`, `threshold_nosso` | em reais. `nunca` = esse lado não entrega colateral (CSA unilateral) |
 | `mta_cliente`, `mta_nosso` | transferência mínima, em reais |
-| `mpor_dias` | dias úteis entre a última margem e o fechamento |
+| `mpor_dias` | dias úteis entre a última margem e o fechamento, de 0 a 60. Com 0, o colateral é o do próprio dia |
+| `frequencia_margem` | `diaria`, `semanal`, `quinzenal` ou `mensal`: de quanto em quanto tempo o CSA chama margem. O netting set roda nessa mesma frequência; sem CSA, na mensal ([a regra](../conceitos/credito_csa_xva.md#35-a-frequência-da-margem-escolhe-a-grade)) |
 | `reuso` | o colateral recebido pode ser reutilizado? |
 | `valor_independente`, `arredondamento` | opcionais, em reais |
 | `saldo_colateral` | opcional. Colateral de hoje, em reais: positivo se está conosco. Vazio: o que o CSA exigiria para o valor de hoje |

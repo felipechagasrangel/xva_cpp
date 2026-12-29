@@ -29,7 +29,7 @@ const ids = {}, body = new Node("body");
 body.dataset.role = "sales";
 const asked = [];
 const ctx = vm.createContext({console, URLSearchParams, Intl, setTimeout, setInterval() {}, innerWidth: 1200, innerHeight: 800, sessionStorage: {}, location: {hash: "#k=x", search: ""}, addEventListener() {},
-  document: {body, createElement: t => new Node(t), createElementNS: (_, t) => new Node(t), getElementById: i => ids[i] ??= new Node("div"), addEventListener() {}},
+  document: {body, documentElement: {clientWidth: 1200}, querySelector: () => null, querySelectorAll: () => [], createElement: t => new Node(t), createElementNS: (_, t) => new Node(t), getElementById: i => ids[i] ??= new Node("div"), addEventListener() {}},
   fetch: (url, o) => { if (o.body) asked.push(JSON.parse(o.body)); return new Promise(() => {}); }});  // a rede nunca responde: o teste le o que seria enviado
 vm.runInContext(html.match(/<script>([\s\S]*)<\/script>/)[1], ctx);
 ctx.universe = JSON.parse(fs.readFileSync(universe, "utf8"));

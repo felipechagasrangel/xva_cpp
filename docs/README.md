@@ -73,6 +73,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | [visoes_carteira.md](arquitetura/visoes_carteira.md) | Fluxos futuros, estresse, uso de limite e em que ano o XVA nasce: como cada número é feito e conferido |
 | [exposicao_bolsa.md](arquitetura/exposicao_bolsa.md) | Quanto o XVA muda se o IBOV ou o S&P cair 1%, sem ter operação sobre índice: betas, hedge aproximado e limites |
 | [cotacao_intraday.md](arquitetura/cotacao_intraday.md) | Quanto um trade novo muda o XVA do netting set, percentis do FVA e aprovação do trader antes do Sales |
+| [fila_de_calculo.md](arquitetura/fila_de_calculo.md) | Como o site manda o pedido e recebe o resultado, o que acontece nas quedas e como usar RabbitMQ |
 | [memoria_de_calculo.md](arquitetura/memoria_de_calculo.md) | Excel com fórmulas para a auditoria refazer o XVA de um netting set numa data do passado: conta, fluxos e fixings |
 | [banco_sqlite.md](arquitetura/banco_sqlite.md) | Dos CSVs diários ao SQLite: carga, conferência, tabelas e consultas |
 
@@ -114,6 +115,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | Como separo o dólar da commodity no hedge e no explain? | [explain_diario §1c](arquitetura/explain_diario.md#1c-fixing-oficial-e-commodity-em-dólar) |
 | Como provo um XVA antigo ao auditor? | [memoria_de_calculo](arquitetura/memoria_de_calculo.md) |
 | Quanto um trade novo custa em FVA? | [cotacao_intraday](arquitetura/cotacao_intraday.md) |
+| Como atender mais cotações com mais máquinas? | [fila_de_calculo](arquitetura/fila_de_calculo.md) |
 | Vol histórica ou implícita? | [calibracao_e_medidas §3](conceitos/calibracao_e_medidas.md) |
 
 ---
@@ -224,7 +226,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 - **MtM** (*mark-to-market*): valor justo do trade hoje, ou num cenário futuro.
 - **EE** (*expected exposure*): média de `max(E, 0)` numa data. **EPE** (*expected positive exposure*) é o mesmo nome no contexto de XVA; em Basileia, EPE é a média no tempo da EE.
 - **ENE** (*expected negative exposure*): média do que **nós** devemos. Alimenta o DVA.
-- **PFE** (*potential future exposure*): quantil alto (97,5% ou 99%) de `max(E, 0)`. É uma medida de **limite de risco**, calculada na medida real; não é um preço.
+- **PFE** (*potential future exposure*): quantil alto de `max(E, 0)`; a calculadora usa 95%. É uma medida de **limite de risco**, calculada na medida real; não é um preço.
 - **Perfil de exposição**: EPE, ENE e PFE em função de t.
 - **Cubo de cenários**: os fatores de risco simulados, indexados por (cenário, data). O produto lê o cubo e não conhece o modelo.
 

@@ -25,6 +25,15 @@ inline void GenericEngine::validate_market() {
     for (std::size_t s : cfg_.trace)
         if (s >= cfg_.n_paths) throw std::invalid_argument("GenericConfig: trace alem de n_paths");
     if (sets_.empty()) throw std::invalid_argument("GenericEngine: sem netting sets");
+    if (cfg_.grid == GridKind::FromCsa) {  // a partir daqui, config().grid diz a grade usada
+        int often = kDaysPerBucket;
+        for (const auto& s : sets_)
+            for (const auto& t : s.trades)
+                if (const auto& c = t.csa ? t.csa : s.csa) often = std::min(often, c->margin_frequency_days);
+        cfg_.grid = GridKind::Daily;
+        for (GridKind g : {GridKind::Weekly, GridKind::Biweekly, GridKind::Monthly})
+            if (grid_step(g) <= often) cfg_.grid = g;
+    }
     auto step_curve = [](const StepCurve& c, const char* what) {
         if (c.values.size() != c.edges.size() + 1)
             throw std::invalid_argument(std::string(what) + ": values precisa ter um elemento a mais que edges");
@@ -123,12 +132,10 @@ inline void GenericEngine::compile_dates_and_groups() {
         }
     }
     last = (last + kDaysPerBucket - 1) / kDaysPerBucket * kDaysPerBucket;
-    const int step = cfg_.grid == GridKind::Daily ? 1 : kDaysPerBucket;
-    std::set<int> days, expo;
-    for (int d = 0; d <= last; d += step) {
-        days.insert(d);
-        if (d < last) expo.insert(d);
-    }
+    const int step = grid_step(cfg_.grid);
+    std::set<int> days{last}, expo;
+    for (int by : {step, kDaysPerBucket})
+        for (int d = 0; d < last; d += by) days.insert(d), expo.insert(d);
     // grupos de colateral: as mesmas regras de netting.hpp
     for (std::size_t n = 0, k = 0; n < sets_.size(); ++n) {
         const auto& ns = sets_[n];
@@ -152,7 +159,7 @@ inline void GenericEngine::compile_dates_and_groups() {
                 if (!t.csa) g.balance = ns.balance;
                 groups_.push_back(std::move(g));
                 for (int d : expo)
-                    if (d >= c->mpor_days) days.insert(d - c->mpor_days);
+                    if (const int l = d - c->mpor_days; l >= 0) days.insert(every_date(*c) ? l : l - l % c->margin_frequency_days);
             } else if (!groups_[it->second].csa.same_terms(*c)) {
                 throw std::invalid_argument("Netting set " + ns.id + ": CSA '" + key + "' com termos diferentes");
             }
@@ -200,16 +207,36 @@ inline void GenericEngine::compile_dates_and_groups() {
     }
     n_pfe_ = static_cast<std::size_t>(last / kDaysPerBucket);
     Mact_ = n_pfe_;
+}
+
+// As chamadas de margem de cada grupo. Precisa do vencimento de cada trade (compile_trades)
+inline void GenericEngine::compile_calls() {
     ring_ = 1;
     for (auto& g : groups_) {
-        g.used_by.assign(nodes_.size(), kNone);
+        g.used_by.assign(nodes_.size(), {});
+        // Entre duas chamadas o colateral fica parado, mas o do trade que vence volta com a liquidação. Sem isto, o saldo dele
+        // sobraria até a próxima chamada, como um pico falso de exposição. Nesse dia, refaz-se a última chamada só com os vivos
+        std::set<std::uint32_t> settled;
+        for (std::uint32_t k : g.trades)
+            if (const auto e = std::lower_bound(expo_.begin(), expo_.end(), trades_[k].maturity); e != expo_.end()) settled.insert(static_cast<std::uint32_t>(e - expo_.begin()));
+        std::uint32_t last_call = kNone;
+        int called = -1;
         for (std::size_t e = 0; e < expo_.size(); ++e) {
             const int d = nodes_[expo_[e]] - g.csa.mpor_days;
-            const std::uint32_t ln = d >= 0 ? node_of_day_[d] : kNone;
+            std::uint32_t ln = d >= 0 ? node_of_day_[d] : kNone;
+            bool call = every_date(g.csa);
+            if (!call && d >= 0 && d / g.csa.margin_frequency_days > called) {  // a 1ª data da grade em que esta chamada já vale
+                call = true, called = d / g.csa.margin_frequency_days;
+                ln = node_of_day_[called * g.csa.margin_frequency_days];
+            }
+            if (ln == kNone) ln = last_call;  // fora do calendário, e o dia t - MPOR não é nó
             g.lag.push_back(ln);
-            g.can_call.push_back(cfg_.grid == GridKind::Monthly || (d >= 0 && d % g.csa.margin_frequency_days == 0));
+            g.can_call.push_back(call);
+            g.release.push_back(!g.can_call.back() && last_call != kNone && settled.count(static_cast<std::uint32_t>(e)));
+            if (g.release.back()) g.lag.back() = ln = last_call;
+            else if (g.can_call.back()) last_call = ln;
             if (ln == kNone) continue;
-            g.used_by[ln] = static_cast<std::uint32_t>(e);
+            g.used_by[ln].push_back(static_cast<std::uint32_t>(e));
             ring_ = std::max<std::size_t>(ring_, expo_[e] - ln + 1);
         }
     }
@@ -394,7 +421,7 @@ inline std::vector<double> GenericEngine::own_correlation(std::size_t c) const {
 inline std::uint32_t GenericEngine::node_for(double t, const std::string& id) const {
     const int d = to_day(t, id);
     if (d < 0 || d >= static_cast<int>(node_of_day_.size()) || node_of_day_[d] == kNone ||
-        (cfg_.grid == GridKind::Monthly && !cfg_.event_nodes && d % kDaysPerBucket))
+        (!cfg_.event_nodes && d % kDaysPerBucket && d % grid_step(cfg_.grid)))
         throw std::invalid_argument("Trade " + id + ": data fora da grade (use event_nodes ou a grade diaria)");
     return node_of_day_[d];
 }

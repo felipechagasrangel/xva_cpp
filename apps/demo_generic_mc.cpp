@@ -451,7 +451,9 @@ static int run(const Options& o) {
     std::printf(" %-22s %16.2f %14.2f   (FCA %.2f - FBA %.2f)\n", "+ FVA", h.fva, h.fva_se, h.fca, h.fba);
     std::printf(" %-22s %16.2f %14.2f   (+ e custo)\n", "+ ColVA", h.colva, h.colva_se);
     std::printf(" %-22s %16.2f %14s   a deduzir de V(0)\n\n", "= Total", h.total(), "");
-    std::printf(" %-10s %14s %14s %14s %14s\n", "", "CVA", "DVA", "ColVA", "PFE 97,5% max");
+    char peak[32];
+    std::snprintf(peak, sizeof peak, "PFE %g%% max", 100.0 * GenericConfig{}.pfe_quantile);
+    std::printf(" %-10s %14s %14s %14s %14s\n", "", "CVA", "DVA", "ColVA", peak);
     for (const auto& s : h.sets)
         std::printf(" %-10s %14.2f %14.2f %14.2f %14.0f\n", s.id.c_str(), s.cva, s.dva, s.colva,
                     *std::max_element(s.pfe.begin(), s.pfe.end()));

@@ -18,7 +18,14 @@ struct OwnCredit {  // o nosso default. hazard 0: CVA unilateral e DVA = 0
     double lgd = 0.6;
 };
 
-enum class GridKind { Monthly, Daily };
+// Datas em que há exposição e chamada de margem.
+//  Monthly, Biweekly, Weekly, Daily   a cada 21, 10, 5 e 1 dia útil. As duas do meio têm também as datas mensais, porque as curvas
+//            andam em baldes de 21 dias e os perfis saem por mês.
+//  FromCsa   a frequência do CSA; com mais de um, a menor; sem CSA, Monthly.
+// O CSA que chama na frequência da grade, ou mais vezes, chama em toda data. O que chama menos segue o próprio calendário.
+enum class GridKind { Monthly, Biweekly, Weekly, Daily, FromCsa };
+inline int grid_step(GridKind g) { return g == GridKind::Daily ? 1 : g == GridKind::Weekly ? 5 : g == GridKind::Biweekly ? 10 : kDaysPerBucket; }
+inline const char* grid_name(GridKind g) { return g == GridKind::Daily ? "daily" : g == GridKind::Weekly ? "weekly" : g == GridKind::Biweekly ? "biweekly" : "monthly"; }
 enum class SensMode { None, Hybrid, FullTape };
 // Como tratar o salto do MTA nos deltas (de todo VA que depende do colateral), quando GenericConfig::mta_smooth = w > 0.
 // d = exigido - saldo; a faixa é |d| entre MTA (1 - w/2) e MTA (1 + w/2).
@@ -49,10 +56,10 @@ struct GenericConfig {
     bool survival_weighting = true;             // first-to-default (ver MEDIDAS no topo)
     StepCurve col_spread_rec = flat_curve(0.0);   // pago sobre o colateral recebido, além do numerário
     StepCurve col_spread_post = flat_curve(0.0);  // ganho sobre o colateral entregue
-    unsigned n_threads = 0;
+    unsigned n_threads = 0;         // 0: todos, menos XVA_NUCLEOS_LIVRES (qf/threads.hpp)
     std::size_t batch = 32;         // sorteios por lote: só afeta a divisão do trabalho entre threads
     bool pfe = true;
-    double pfe_quantile = 0.975;
+    double pfe_quantile = 0.95;
     // Largura w da faixa de suavização do MTA, como fração do MTA (ver MtaMethod). 0 = regra
     // contratual exata e derivada pathwise pura. O rounding continua um degrau, sem tratamento
     // (ver groups_with_rounding()).

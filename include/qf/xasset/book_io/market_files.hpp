@@ -20,7 +20,7 @@ inline void read_round(Case& c) {
     Table t;
     read_table(t, c.folder, "rodada.csv", {"item", "valor"}, {}, true, c.issues);
     auto& g = c.config;
-    g.n_paths = 4000, g.event_nodes = g.stable_draws = true;
+    g.n_paths = 5000, g.grid = GridKind::FromCsa, g.event_nodes = g.stable_draws = true;
     g.funding_collateral = FundingCollateral::FromCsa;
     std::set<std::string> seen;
     for (const Row& r : t.rows)
@@ -35,7 +35,7 @@ inline void read_round(Case& c) {
             } else if (k == "semente") g.seed = static_cast<std::uint64_t>(r.positive("valor"));
             else if (k == "quantil_pfe") {
                 g.pfe_quantile = r.number("valor");
-                if (!(g.pfe_quantile > 0.5 && g.pfe_quantile < 1.0)) throw std::invalid_argument("quantil_pfe entre 0.5 e 1 (97,5% se escreve 0.975)");
+                if (!(g.pfe_quantile > 0.5 && g.pfe_quantile < 1.0)) throw std::invalid_argument("quantil_pfe entre 0.5 e 1 (95% se escreve 0.95)");
             } else if (k == "lgd_propria") {
                 c.data.own.lgd = r.number("valor");
                 if (!(c.data.own.lgd > 0.0 && c.data.own.lgd <= 1.0)) throw std::invalid_argument("lgd_propria entre 0 e 1 (60% se escreve 0.6)");

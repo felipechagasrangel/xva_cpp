@@ -41,6 +41,7 @@
 #include <thread>
 #include <vector>
 
+#include "qf/threads.hpp"
 #include "aad/gradient.hpp"
 #include "aad/number.hpp"
 #include "qf/rng.hpp"
@@ -56,7 +57,7 @@ enum class TapeStrategy {
 struct McConfig {
     std::size_t n_paths = 100000;
     std::uint64_t seed = 20261128;
-    unsigned n_threads = 0;  // 0 = todos os núcleos
+    unsigned n_threads = 0;  // 0 = todos os núcleos, menos XVA_NUCLEOS_LIVRES (threads.hpp)
     TapeStrategy strategy = TapeStrategy::Mark;
 };
 
@@ -82,7 +83,7 @@ struct Partial {
 };
 
 inline unsigned resolve_threads(unsigned requested, std::size_t n_paths) {
-    unsigned n = requested ? requested : std::max(1u, std::thread::hardware_concurrency());
+    unsigned n = requested ? requested : default_threads();
     if (n > n_paths) n = static_cast<unsigned>(std::max<std::size_t>(1, n_paths));
     return n;
 }

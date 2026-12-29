@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import bolsa
 import ftp
+import vertices
 import xva_http
 from plot_xva import compose, fail, render
 from xva_db import MARKET, VA, Db, Store, check_day, check_files, check_views, connect, levels, load_sens, market_levels
@@ -112,9 +113,11 @@ def index_history(st, b, betas):
     return out
 
 
-def details(st, d, b, sens=None, vols=None, betas=None):
+def details(st, d, b, sens=None, vols=None, betas=None, points=None):
     """A parte pesada de uma carteira num dia: {netting set: sensibilidades, exposicao e trades}."""
-    agg = aggregate(load_sens(st, d, b) if sens is None else sens, vols or vols_of(st, d))
+    sens = load_sens(st, d, b) if sens is None else sens
+    agg = aggregate(sens, vols or vols_of(st, d))
+    nodes = vertices.from_store(points or vertices.store_weights(d, market_levels(st, d)), sens)
     profile, pos = defaultdict(lambda: [[], [], [], []]), defaultdict(list)
     for r in st.read("exposure", d, b):
         for q, k in zip(profile[r["netting_set"]], ("t", "epe", "ene", "pfe")):
@@ -135,9 +138,9 @@ def details(st, d, b, sens=None, vols=None, betas=None):
     usd = next((r["value"] for r in st.read("market", d, MARKET) if (r["kind"], r["factor"]) == ("spot", "USDBRL")), None) if betas else None
     run = st.read("runs", d, b)[0]
     limit = {r["netting_set"]: r["pfe_limit"] for r in st.read("limits", d, b)}
-    return {s: {"sens": agg.get(s, {}), "exp": profile[s], "trades": pos[s], "flows": flows[s], "prof": prof[s], "stress": stress[s],
+    return {s: {"sens": {**agg.get(s, {}), **{k: [sig(x) for x in v] for k, v in nodes.get(s, {}).items()}}, "exp": profile[s], "trades": pos[s], "flows": flows[s], "prof": prof[s], "stress": stress[s],
                 "fund": fund[s], "ftp": curve,
-                "limit": limit.get(s), "vols": [run["va_vols"], run["pfe_vols"]],
+                "limit": limit.get(s), "q": run["pfe_quantile"], "vols": [run["va_vols"], run["pfe_vols"]],
                 **({"idx": bolsa.exposure(agg.get(s, {}), rating[s], betas), "usd": usd} if betas else {})} for s in rating}
 
 
@@ -173,10 +176,11 @@ def build_portfolio(st, full=True, betas=None):
     data, (betas, page) = {}, load_betas(betas)
     for d in st.dates:
         vols, data[d] = vols_of(st, d) if full else None, {}
+        points = vertices.store_weights(d, market_levels(st, d)) if full else None
         for b in st.parts[d]:
             data[d][b] = summary(st, d, b, levels(st, d, b))
             if full:
-                extra = details(st, d, b, vols=vols, betas=betas)
+                extra = details(st, d, b, vols=vols, betas=betas, points=points)
                 for s in data[d][b]:
                     s.update(extra[s["id"]])
     return {**frame(st), "betas": page, "data": data}

@@ -67,7 +67,7 @@ def credit(src, out):
         terms = {}
         if r["CSA"] == "S":
             limit = br_number(r["THRESHOLD"])
-            terms = dict(threshold_cliente=limit, threshold_nosso=limit, mta_cliente=br_number(r["MTA"]), mta_nosso=br_number(r["MTA"]), mpor_dias=10, reuso=True)
+            terms = dict(threshold_cliente=limit, threshold_nosso=limit, mta_cliente=br_number(r["MTA"]), mta_nosso=br_number(r["MTA"]), mpor_dias=10, frequencia_margem="mensal", reuso=True)
         out.add("netting_sets.csv", netting_set=r["CONTRATO"], carteira=r["LIVRO"], rating=r["RATING"], lgd=1.0 - br_percent(r["RECUP"]), csa=r["CSA"] == "S", **terms)
 
 

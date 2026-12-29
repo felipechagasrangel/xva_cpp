@@ -18,6 +18,9 @@
 //  a MESMA cotação se o mercado, o funding ou o rating mudassem. Rating e funding só reintegram os
 //  perfis; choque de mercado custa duas simulações sem deltas.
 
+#include <chrono>
+#include <utility>
+
 #include "qf/xasset/explain.hpp"
 
 namespace qf::xa::gmc {
@@ -174,23 +177,43 @@ struct ShockResult {
     Shock shock;
     Va4 incremental{};
 };
+// Segundos de cada parte. VAs e gregas saem da mesma passada; o que separa os dois é o tempo da mesma simulação sem
+// gregas, medido nos cenários de estresse que a refazem. Sem nenhum desses cenários, `split` é falso e os dois ficam em `va`.
+struct QuoteTiming {
+    double pfe = 0.0, va = 0.0, greeks = 0.0, stress = 0.0;
+    bool pfe_apart = false;  // PFE em simulação própria; senão, sai junto com os VAs
+    std::size_t stress_runs = 0;  // simulações refeitas nos cenários
+    double sweep = 0.0;           // a passada oficial: VAs e gregas
+    bool split = false;
+};
 struct Quote {
+    QuoteTiming timing;
     Va4 before{}, after{}, alone{};
     Va4 incremental() const { return after - before; }
     double mtm_before = 0.0, mtm_new = 0.0;
     double bp_value = 0.0;  // valor de 1 bp ao ano sobre os notionais dos novos, descontado e sem risco de crédito
     Distribution fva;       // do FVA incremental, por cenário
     std::vector<SensRow> sens_before, sens_after;
+    std::size_t dates = 0;  // datas de exposição da simulação. Os perfis saem só nos meses
     std::vector<double> t, epe_before, epe_after, ene_before, ene_after, pfe_before, pfe_after, pfe_alone;
     std::vector<ShockResult> scenarios;
 };
 
-// `set`: o netting set existente (sem trades: cliente novo). O choque `base` já vale para tudo.
-inline Quote price_quote(const Snapshot& market, RatedSet set, const std::vector<QuoteTrade>& trades, GenericConfig cfg,
-                         const std::vector<Shock>& shocks) {
+// Um perfil por data de exposição, só nos meses: a grade do CSA pode ter outras datas no meio
+inline std::vector<double> at_months(const GenericResult& r, const std::vector<double>& v) {
+    std::vector<double> o;
+    for (std::size_t e = 0; e < v.size(); ++e)
+        if (std::lround(r.t[e] * kDaysPerYear) % kDaysPerBucket == 0) o.push_back(v[e]);
+    return o;
+}
+
+// Os netting sets de uma cotação: o existente, com os trades novos, e só os novos
+struct QuotedSets {
+    RatedSet set, with, only;
+    bool existing() const { return !set.set.trades.empty(); }
+};
+inline QuotedSets quoted_sets(RatedSet set, const std::vector<QuoteTrade>& trades) {
     if (trades.empty()) throw std::invalid_argument("cotacao: sem trades novos");
-    cfg.stable_draws = cfg.event_nodes = true;
-    cfg.path_values = true;
     // O salto do câmbio no default de um terceiro vale para a carteira antes e depois: sem isso, o risco que ele traz
     // aos trades antigos cairia na conta dos novos
     for (const auto& q : trades)
@@ -203,50 +226,134 @@ inline Quote price_quote(const Snapshot& market, RatedSet set, const std::vector
             if (t.id == q.trade.id) throw std::invalid_argument("cotacao: ja existe um trade " + q.trade.id);
         with.set.trades.push_back(q.trade), only.set.trades.push_back(q.trade);
     }
+    return {std::move(set), std::move(with), std::move(only)};
+}
+inline GenericConfig quote_config(GenericConfig cfg) {
+    cfg.stable_draws = cfg.event_nodes = true;
+    return cfg;
+}
+inline GenericConfig plain_config(GenericConfig cfg) {  // só os VAs
+    cfg.pfe = cfg.vega = cfg.path_values = false;
+    return cfg;
+}
+
+// Os VAs incrementais em cada cenário. `a` e `b`: a rodada base, com e sem os trades novos (b nulo: cliente novo).
+struct Stress {
+    std::vector<ShockResult> scenarios;
+    double seconds = 0.0, full = 0.0;  // o total, e a média dos cenários que refazem a simulação
+    std::size_t runs = 0;
+};
+inline Stress stress_scenarios(const Snapshot& market, const RatedSet& set, const RatedSet& with, const GenericResult& a,
+                               const GenericResult* b, const std::vector<Shock>& shocks, const GenericConfig& plain) {
+    Stress o;
+    std::size_t complete = 0;
+    for (const Shock& k : shocks) {
+        const auto t0 = std::chrono::steady_clock::now();
+        const Snapshot s = shocked(market, k);
+        const std::size_t runs = o.runs;
+        const std::string& rating = k.rating.empty() ? set.rating : k.rating;
+        auto value = [&](const RatedSet& n, const GenericResult& r) {
+            const GenericEngine e = set_engine(s, s.market, rating, with_joint(with_default_jump(n.set, k), k), plain);
+            if (!(k.market() || (k.joint && has_reference(n.set)) || k.default_fx_pct != 0.0 || (!k.rating.empty() && credit_dependent(n.set)))) return va4(integrate(r, e.xva_curves()).total);
+            ++o.runs;
+            return va4(e.run());
+        };
+        Va4 v = value(with, a);
+        if (b) v = v - value(set, *b);
+        o.scenarios.push_back({k, v});
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        o.seconds += took;
+        if (o.runs - runs == (b ? 2u : 1u)) o.full += took, ++complete;
+    }
+    if (complete) o.full /= static_cast<double>(complete);
+    return o;
+}
+// Só os cenários, sem gregas nem PFE: a parte lenta da cotação, para calcular à parte. Dá os mesmos números.
+inline Stress price_stress(const Snapshot& market, RatedSet existing, const std::vector<QuoteTrade>& trades, const GenericConfig& cfg,
+                           const std::vector<Shock>& shocks) {
+    const QuotedSets n = quoted_sets(std::move(existing), trades);
+    const GenericConfig plain = plain_config(quote_config(cfg));
+    auto base = [&](const RatedSet& x) { return set_engine(market, market.market, x.rating, x.set, plain).run(); };
+    std::optional<GenericResult> b;
+    if (n.existing()) b = base(n.set);
+    return stress_scenarios(market, n.set, n.with, base(n.with), b ? &*b : nullptr, shocks, plain);
+}
+
+// `existing_set`: sem trades, é cliente novo. Sem choques, sai tudo menos os cenários (price_stress os calcula à parte). O choque `base` já vale para tudo.
+inline Quote price_quote(const Snapshot& market, RatedSet existing_set, const std::vector<QuoteTrade>& trades, GenericConfig cfg,
+                         const std::vector<Shock>& shocks) {
+    cfg = quote_config(std::move(cfg));
+    cfg.path_values = true;
+    const QuotedSets sets = quoted_sets(std::move(existing_set), trades);
+    const RatedSet &set = sets.set, &with = sets.with, &only = sets.only;
     Quote o;
-    const bool existing = !set.set.trades.empty();
+    using clock = std::chrono::steady_clock;
+    auto lap = [t = clock::now()]() mutable {  // segundos desde a chamada anterior
+        const auto t0 = std::exchange(t, clock::now());
+        return std::chrono::duration<double>(t - t0).count();
+    };
+    double swept = 0.0;  // passadas oficiais: VAs e gregas juntos
+    o.timing.pfe_apart = cfg.pfe && market.pfe;
+    const bool existing = sets.existing();
     // Sem set.balance, o colateral de hoje é o exigido em V(0), já com os novos. Ao par (V = 0) dá no mesmo;
     // com upfront relevante, informe o saldo que existe de fato.
+    auto official = [&](const RatedSet& n) {
+        lap();
+        std::vector<double> pfe;
+        GenericConfig c = cfg;
+        if (o.timing.pfe_apart) pfe = pfe_profile(market, n, cfg), c.pfe = false, o.timing.pfe += lap();
+        SetRun r = official_run(market, n, c);
+        if (o.timing.pfe_apart) r.r.sets[0].pfe = std::move(pfe);
+        swept += lap();
+        return r;
+    };
     std::optional<SetRun> b;
     if (existing) {
-        b = official_run(market, set, cfg);
+        b = official(set);
         o.before = b->v;
         o.mtm_before = b->engine.dump_path(0).mtm[0];
+        lap();
         o.sens_before = sensitivity_rows(b->engine, b->r);
+        o.timing.greeks += lap();
     }
-    const SetRun a = official_run(market, with, cfg);
+    const SetRun a = official(with);
     o.after = a.v;
     o.sens_after = sensitivity_rows(a.engine, a.r);
+    o.timing.greeks += lap();
 
     std::vector<double> x(a.r.paths.size());
     for (std::size_t s = 0; s < x.size(); ++s) x[s] = a.r.paths[s][2] - (b ? b->r.paths[s][2] : 0.0);
     o.fva = distribution(std::move(x), cfg.antithetic);
 
     o.t.assign(a.r.t.begin(), a.r.t.end() - 1);
+    o.dates = o.t.size();
+    o.t = at_months(a.r, o.t);
     auto curve = [&](const GenericResult* r, auto&& get) {  // o existente pode vencer antes
-        std::vector<double> v = r ? get(r->sets[0]) : std::vector<double>{};
+        std::vector<double> v = r ? get(*r) : std::vector<double>{};
         v.resize(o.t.size(), 0.0);
         return v;
     };
     const GenericResult *rb = b ? &b->r : nullptr, *ra = &a.r;
-    auto epe = [](const NettingSetResult& s) { return s.epe; };
-    auto ene = [](const NettingSetResult& s) { return s.ene; };
-    auto pfe = [](const NettingSetResult& s) { return s.pfe; };
+    auto epe = [](const GenericResult& r) { return at_months(r, r.sets[0].epe); };
+    auto ene = [](const GenericResult& r) { return at_months(r, r.sets[0].ene); };
+    auto pfe = [](const GenericResult& r) { return r.sets[0].pfe; };
     o.epe_before = curve(rb, epe), o.epe_after = curve(ra, epe);
     o.ene_before = curve(rb, ene), o.ene_after = curve(ra, ene);
     if (cfg.pfe) o.pfe_before = curve(rb, pfe), o.pfe_after = curve(ra, pfe);
 
-    GenericConfig plain = cfg;
-    plain.pfe = plain.vega = plain.path_values = false;
+    const GenericConfig plain = plain_config(cfg);
     GenericConfig with_pfe = plain;
     with_pfe.pfe = cfg.pfe && !market.pfe;
     const GenericEngine alone = set_engine(market, market.market, only.rating, only.set, with_pfe);
     o.alone = o.after, o.pfe_alone = o.pfe_after;
     if (existing) {
+        lap();
         const GenericResult r = alone.run();
         o.alone = va4(r);
+        o.timing.va += lap();
         if (with_pfe.pfe) o.pfe_alone = curve(&r, pfe);
         else if (cfg.pfe) o.pfe_alone = pfe_profile(market, only, cfg), o.pfe_alone.resize(o.t.size(), 0.0);
+        o.timing.pfe += lap();
     }
     o.mtm_new = alone.dump_path(0).mtm[0];
 
@@ -264,17 +371,13 @@ inline Quote price_quote(const Snapshot& market, RatedSet set, const std::vector
         o.bp_value += 1e-4 * annuity;
     }
 
-    for (const Shock& k : shocks) {
-        const Snapshot s = shocked(market, k);
-        const std::string& rating = k.rating.empty() ? set.rating : k.rating;
-        auto value = [&](const RatedSet& n, const GenericResult& r) {
-            const GenericEngine e = set_engine(s, s.market, rating, with_joint(with_default_jump(n.set, k), k), plain);
-            return k.market() || (k.joint && has_reference(n.set)) || k.default_fx_pct != 0.0 || (!k.rating.empty() && credit_dependent(n.set)) ? va4(e.run()) : va4(integrate(r, e.xva_curves()).total);
-        };
-        Va4 v = value(with, a.r);
-        if (existing) v = v - value(set, b->r);
-        o.scenarios.push_back({k, v});
-    }
+    const Stress z = stress_scenarios(market, set, with, a.r, b ? &b->r : nullptr, shocks, plain);
+    o.scenarios = z.scenarios;
+    o.timing.stress = z.seconds, o.timing.stress_runs = z.runs;
+    o.timing.split = z.full > 0.0;
+    o.timing.sweep = swept;
+    const double values = o.timing.split ? std::min(swept, z.full) : swept;
+    o.timing.va += values, o.timing.greeks += swept - values;
     return o;
 }
 

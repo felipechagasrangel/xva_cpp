@@ -71,10 +71,11 @@ inline void run_sets(const Case& c, bool sensitivities, const std::string& only,
             Sum s;
             auto take = [&](const GenericEngine& e, const GenericResult& r) {
                 s.mtm = e.dump_path(0).mtm[0], s.fca = r.fca, s.fba = r.fba, s.v = va4(r), s.paths = r.paths, s.notional = size[n.set.id];
-                for (std::size_t k = 0; k + 1 < r.t.size(); ++k) {
-                    const long day = c.calendar.add(c.today, static_cast<int>(std::lround(r.t[k] * kDaysPerYear)));
-                    out.profiles.push_back({n.set.id, day, "epe", r.sets[0].epe[k]});
-                    out.profiles.push_back({n.set.id, day, "ene", r.sets[0].ene[k]});
+                const std::vector<double> epe = at_months(r, r.sets[0].epe), ene = at_months(r, r.sets[0].ene);
+                for (std::size_t k = 0; k < epe.size(); ++k) {
+                    const long day = c.calendar.add(c.today, static_cast<int>(k) * kDaysPerBucket);
+                    out.profiles.push_back({n.set.id, day, "epe", epe[k]});
+                    out.profiles.push_back({n.set.id, day, "ene", ene[k]});
                     if (k < r.sets[0].pfe.size()) out.profiles.push_back({n.set.id, day, "pfe", r.sets[0].pfe[k]});
                 }
             };

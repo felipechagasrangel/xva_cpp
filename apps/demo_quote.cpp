@@ -40,6 +40,8 @@
 //    (quanto; `fixed_fx` = R$ por US$ do contrato, padrao o dolar de hoje); + _asian para a media, e + _last se ela e convertida pela PTAX final.
 //    `pair` = BRENTBRL; o notional e em R$, ao preco de hoje
 //  --cds ARQ.csv: referencias de CDS (cds.hpp). Produto `cds`: `pair` = a referencia, `level` = spread, `joint` = chance de ela quebrar junto com o cliente; lado +1 compra protecao
+//  --mpor N: MPOR em dias uteis para todos os CSAs, no lugar do de cada um. 0: o colateral de cada chamada ja e o do dia
+//  --pfe-quantile Q: percentil do PFE (padrao 0.95)
 //  --pfe-fx-drift carry|zero: cambio do PFE anda pelo diferencial de juros (padrao) ou fica parado em media
 //    --rates-vol pca|hw1|hw2|hw3: vol das curvas; hwJ = Hull-White de J fatores ajustado a PCA (hull_white_vol.hpp)
 //  --credit-curves ARQ.csv (rating,tenor,spread_bp): ver tools/anbima_curvas.py
@@ -428,19 +430,21 @@ static std::vector<std::string> load_credit(Snapshot& s, const std::string& path
 
 static void va(json::Writer& w, const char* key, const Va4& v) { w.key(key) = std::vector<double>(v.begin(), v.end()); }
 
-// none | mta (threshold 0, MTA de 500 mil) | threshold do cliente, nosso, MTA do cliente, nosso (R$), MPOR (dias uteis), reuso (0|1).
+static const char* margin_name(int days) { return days == 1 ? "daily" : days == 5 ? "weekly" : days == 10 ? "biweekly" : days == kDaysPerBucket ? "monthly" : nullptr; }
+
+// none | mta (threshold 0, MTA de 500 mil) | threshold do cliente, nosso, MTA do cliente, nosso (R$), MPOR (dias uteis), reuso (0|1), dias uteis entre chamadas (1|5|10|21).
 // Threshold de 1e18: esse lado nao entrega colateral
 static std::optional<qf::xa::Csa> read_csa(const std::string& v) {
     if (v == "none") return std::nullopt;
     qf::xa::Csa c;
-    c.mta_cpty = c.mta_own = 5e5;
+    c.mta_cpty = c.mta_own = 5e5, c.margin_frequency_days = kDaysPerBucket;
     if (v == "mta") return c;
     std::vector<double> x;
     std::istringstream s(v);
     for (std::string f; std::getline(s, f, ',');) x.push_back(number(f));
-    if (x.size() != 6 || std::any_of(x.begin(), x.end(), [](double y) { return !(y >= 0.0); }) || x[4] < 1.0 || (x[0] >= qf::xa::kNeverPosts && x[1] >= qf::xa::kNeverPosts)) throw std::invalid_argument("--csa: none, mta ou seis numeros");
+    if (x.size() != 7 || !margin_name(static_cast<int>(x[6])) || std::any_of(x.begin(), x.end(), [](double y) { return !(y >= 0.0); }) || x[4] != std::floor(x[4]) || x[4] > 60.0 || (x[0] >= qf::xa::kNeverPosts && x[1] >= qf::xa::kNeverPosts)) throw std::invalid_argument("--csa: none, mta ou sete numeros");
     c.threshold_cpty = x[0], c.threshold_own = x[1], c.mta_cpty = x[2], c.mta_own = x[3];
-    c.mpor_days = static_cast<int>(x[4]), c.rehypothecation = x[5] != 0.0;
+    c.mpor_days = static_cast<int>(x[4]), c.rehypothecation = x[5] != 0.0, c.margin_frequency_days = static_cast<int>(x[6]);
     return c;
 }
 static void csa_terms(json::Writer& w, const std::optional<qf::xa::Csa>& c) {
@@ -456,15 +460,17 @@ static void csa_terms(json::Writer& w, const std::optional<qf::xa::Csa>& c) {
     w.key("mta_own") = c->mta_own;
     w.key("mpor_days") = static_cast<double>(c->mpor_days);
     w.key("reuse") = c->rehypothecation;
+    w.key("margin") = margin_name(c->margin_frequency_days);
 }
 
 static int run(int argc, char** argv) {
-    std::string universe, request, out, set_id, new_rating, csa = "none", curves, market, market_pfe, swaps, rates_vol = "pca", fx_drift = "carry", currencies, commodities, smile, cds;
+    const auto began = std::chrono::steady_clock::now();
+    std::string universe, request, out, set_id, new_rating, csa = "none", curves, market, market_pfe, swaps, rates_vol = "pca", fx_drift = "carry", part = "all", currencies, commodities, smile, cds;
     Shock adj;
     int day = 11;
     double client_jump = 0.0;
-    std::optional<double> adj_jump;
-    std::size_t paths = 4000;
+    std::optional<double> adj_jump, mpor, pfe_quantile;
+    std::size_t paths = 5000;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (i + 1 >= argc) throw std::invalid_argument("falta o valor de " + a);
@@ -483,6 +489,7 @@ static int run(int argc, char** argv) {
         else if (a == "--cds") cds = v;
         else if (a == "--pfe-fx-drift") fx_drift = v;
         else if (a == "--swaps") swaps = v;
+        else if (a == "--part") part = v;  // main: tudo menos os cenarios. stress: so os cenarios
         else if (a == "--credit-curves") curves = v;
         else if (a == "--day") day = static_cast<int>(number(v));
         else if (a == "--paths") paths = static_cast<std::size_t>(number(v));
@@ -494,8 +501,12 @@ static int run(int argc, char** argv) {
         else if (a == "--default-fx-pct") adj_jump = number(v);
         else if (a == "--rates-vol") rates_vol = v;
         else if (a == "--funding-bp") adj.funding_bp = number(v);
+        else if (a == "--mpor") mpor = number(v);
+        else if (a == "--pfe-quantile") pfe_quantile = number(v);
         else throw std::invalid_argument("opcao desconhecida: " + a);
     }
+    if (mpor && !(*mpor >= 0.0 && *mpor <= 60.0 && *mpor == std::floor(*mpor))) throw std::invalid_argument("--mpor: dias uteis, de 0 a 60");
+    if (pfe_quantile && !(*pfe_quantile >= 0.5 && *pfe_quantile < 1.0)) throw std::invalid_argument("--pfe-quantile entre 0.5 e 1");
     if (day < 0 || day > 250) throw std::invalid_argument("--day entre 0 e 250");
     if (adj.fx_pct <= -90.0 || adj.vol_pct <= -90.0) throw std::invalid_argument("choque de cambio ou vol abaixo de -90%");
     if (rates_vol != "pca" && rates_vol != "hw1" && rates_vol != "hw2" && rates_vol != "hw3") throw std::invalid_argument("--rates-vol pca|hw1|hw2|hw3");
@@ -623,10 +634,13 @@ static int run(int argc, char** argv) {
         w.save(universe);
     }
     if (request.empty()) return 0;
+    if (part != "all" && part != "main" && part != "stress") throw std::invalid_argument("--part: all, main ou stress");
     if (out.empty() || set_id.empty() == new_rating.empty()) throw std::invalid_argument("informe --out e um entre --set e --new-rating");
 
     const auto t0 = std::chrono::steady_clock::now();
     GenericConfig cfg = sample::daily_config(paths);
+    if (pfe_quantile) cfg.pfe_quantile = *pfe_quantile;
+    cfg.grid = GridKind::FromCsa;  // cada netting set na frequencia do seu CSA
     RatedSet set;
     if (!set_id.empty()) {
         for (const auto& b : s.books)
@@ -637,6 +651,11 @@ static int run(int argc, char** argv) {
         set.set.id = "CLIENTE_NOVO";
         set.rating = new_rating;
         set.set.csa = new_csa;
+    }
+    if (mpor) {  // premissa do calculo, no lugar do MPOR de cada CSA
+        if (set.set.csa) set.set.csa->mpor_days = static_cast<int>(*mpor);
+        for (auto& t : set.set.trades)
+            if (t.csa) t.csa->mpor_days = static_cast<int>(*mpor);
     }
     set.set.fx_jump = {"USDBRL", 0.01 * client_jump};
     // O nível ao par é o do mercado de agora, sem os ajustes: o ajuste é da cobrança, não do contrato
@@ -718,6 +737,31 @@ static int run(int argc, char** argv) {
         more.name = "Quebra conjunta +10 pontos", more.joint = std::min(most + 0.10, 1.0);
         shocks.push_back(wider), shocks.push_back(none), shocks.push_back(more);
     }
+    const auto priced_from = std::chrono::steady_clock::now();
+    auto scenarios = [](json::Writer& w, const std::vector<ShockResult>& all) {
+        w.key("scenarios");
+        auto a = w.array();
+        for (const auto& x : all) {
+            auto r = w.object();
+            w.key("name") = x.shock.name;
+            w.key("rating") = x.shock.rating;
+            va(w, "value", x.incremental);
+        }
+    };
+    if (part == "stress") {
+        const Stress z = price_stress(s, set, trades, cfg, shocks);
+        json::Writer w;
+        {
+            auto o = w.object();
+            scenarios(w, z.scenarios);
+            w.key("timing");
+            auto times = w.object();
+            w.key("stress") = z.seconds, w.key("stress_runs") = z.runs, w.key("full") = z.full;
+        }
+        w.save(out);
+        return 0;
+    }
+    if (part == "main") shocks.clear();
     const Quote q = price_quote(s, set, trades, cfg, shocks);
 
     json::Writer w;
@@ -731,6 +775,7 @@ static int run(int argc, char** argv) {
         w.key("rating_extrapolated") = std::find(guessed.begin(), guessed.end(), set.rating) != guessed.end();
         csa_terms(w, set.set.csa);
         w.key("n_paths") = paths;
+        w.key("pfe_quantile") = cfg.pfe_quantile;
         w.key("rates_vol") = rates_vol;
         {
             w.key("vols");
@@ -896,14 +941,41 @@ static int run(int argc, char** argv) {
             w.key("pfe_before") = q.pfe_before, w.key("pfe_after") = q.pfe_after, w.key("pfe_alone") = q.pfe_alone;
         }
         {
-            w.key("sensitivities");  // incrementais: depois menos antes
+            // Sensibilidades incrementais: depois menos antes
             std::map<std::tuple<std::string, std::string, std::size_t>, SensRow> d;
             for (const auto& r : q.sens_after) d[{r.kind, r.factor, r.bucket}] = r;
             for (const auto& r : q.sens_before) {
                 auto& x = d.try_emplace({r.kind, r.factor, r.bucket}, SensRow{r.kind, r.factor, r.bucket, r.tenor, {}}).first->second;
                 add(x.value, r.value, -1.0);
             }
-            // vega dos fatores PCA por +1% relativo na vol do fator inteiro; o resto na unidade do motor
+            {
+                // Juros e curvas futuras balde a balde, sem somar: o site leva aos vertices de cada curva (tools/vertices.py)
+                w.key("curve_buckets");
+                auto a = w.array();
+                const auto cmd = dollar_commodities(s.market);
+                for (std::size_t c = 0; c < s.market.curves.size(); ++c) {
+                    const auto id = quoted_curve(s.market, cmd, c);
+                    if (id.kind != "curve" && id.kind != "future") continue;
+                    const auto from = d.lower_bound({id.kind, id.factor, 0});
+                    if (from == d.end() || std::get<0>(from->first) != id.kind || std::get<1>(from->first) != id.factor) continue;
+                    std::vector<double> forward = id.level;  // curva derivada: o nivel e o spread, e a taxa soma a base
+                    if (id.kind == "curve" && s.market.curves[c].derived())
+                        for (std::size_t j = 0; j < forward.size(); ++j) forward[j] += s.market.curves[s.market.base_of(c)].f0[j];
+                    auto one = w.object();
+                    w.key("kind") = id.kind;
+                    w.key("factor") = id.factor;
+                    w.key("forward") = forward;
+                    w.key("rows");
+                    auto rows_of = w.array();
+                    for (auto it = from; it != d.end() && std::get<0>(it->first) == id.kind && std::get<1>(it->first) == id.factor; ++it) {
+                        const Va4& v = it->second.value;
+                        w.value(std::vector<double>{static_cast<double>(it->second.bucket), v[0], v[1], v[2], v[3]});
+                    }
+                }
+            }
+            // vega dos fatores PCA por +1% relativo na vol do fator; o resto na unidade do motor.
+            // Curvas (delta e vega) por vértice: 0-3m, 3-6m, 6-12m e, daí em diante, por ano
+            auto vertex = [](double t) { t += 1e-9; return t < 0.25 ? 0.0 : t < 0.5 ? 0.25 : t < 1.0 ? 0.5 : std::floor(t); };
             std::map<std::tuple<std::string, std::string, double>, Va4> g;
             for (const auto& [key, r] : d) {
                 double k = 1.0, tenor = r.tenor;
@@ -911,12 +983,13 @@ static int run(int argc, char** argv) {
                     for (const auto& c : s.market.curves)
                         for (std::size_t j = 0; j < c.vol.size(); ++j)
                             if (c.factor_name(j) == r.factor) k = c.vol[j][r.bucket] / 1e-4 * 0.01;
-                    tenor = 0.0;
+                    tenor = vertex(r.tenor);
                 } else if (r.kind == "curve" || r.kind == "future") {
-                    tenor = std::floor(r.tenor + 1e-9);  // por ano
+                    tenor = vertex(r.tenor);
                 }
                 add(g[{r.kind, r.factor, tenor}], r.value, k);
             }
+            w.key("sensitivities");
             auto a = w.array();
             for (const auto& [key, v] : g) {
                 auto r = w.object();
@@ -926,17 +999,24 @@ static int run(int argc, char** argv) {
                 va(w, "value", v);
             }
         }
+        if (part == "all") scenarios(w, q.scenarios);
+        const auto done = std::chrono::steady_clock::now();
+        auto span = [](auto from, auto to) { return std::chrono::duration<double>(to - from).count(); };
+        w.key("seconds") = span(t0, done);
         {
-            w.key("scenarios");
-            auto a = w.array();
-            for (const auto& x : q.scenarios) {
-                auto r = w.object();
-                w.key("name") = x.shock.name;
-                w.key("rating") = x.shock.rating;
-                va(w, "value", x.incremental);
-            }
+            const QuoteTiming& q_t = q.timing;
+            w.key("timing");
+            auto times = w.object();
+            w.key("load") = span(began, t0);   // mercado, curvas e carteiras
+            w.key("setup") = span(t0, priced_from);  // trades e taxas ao par
+            w.key("pfe") = q_t.pfe, w.key("va") = q_t.va, w.key("greeks") = q_t.greeks, w.key("stress") = q_t.stress;
+            w.key("pfe_apart") = q_t.pfe_apart;
+            w.key("sweep") = q_t.sweep, w.key("split") = q_t.split;
+            w.key("stress_runs") = q_t.stress_runs;
+            w.key("dates") = q.dates;
+            w.key("grid") = set.set.csa ? margin_name(set.set.csa->margin_frequency_days) : "monthly";
+            w.key("threads") = qf::default_threads();
         }
-        w.key("seconds") = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     }
     w.save(out);
     std::printf("%s: CVA %.0f  DVA %.0f  FVA %.0f (e.p. %.0f)  ColVA %.0f\n", set.set.id.c_str(), q.incremental()[0], q.incremental()[1],

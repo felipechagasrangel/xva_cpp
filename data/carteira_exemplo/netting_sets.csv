@@ -1,6 +1,6 @@
 # INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
-netting_set,carteira,rating,lgd,csa,threshold_cliente,threshold_nosso,mta_cliente,mta_nosso,mpor_dias,reuso,saldo_colateral,limite_pfe,salto_dolar
-C1-NS1,CARTEIRA_1,BBB,0.6,nao,,,,,,,,60000000,
-C1-NS2,CARTEIRA_1,AA,0.6,sim,0,0,500000,500000,10,sim,,,
-C2-NS1,CARTEIRA_2,BBB,0.55,sim,2000000,nunca,500000,0,10,nao,0,,0.15
-C2-NS2,CARTEIRA_2,AA,0.6,nao,,,,,,,,,
+netting_set,carteira,rating,lgd,csa,threshold_cliente,threshold_nosso,mta_cliente,mta_nosso,mpor_dias,frequencia_margem,reuso,saldo_colateral,limite_pfe,salto_dolar
+C1-NS1,CARTEIRA_1,BBB,0.6,nao,,,,,,,,,60000000,
+C1-NS2,CARTEIRA_1,AA,0.6,sim,0,0,500000,500000,10,semanal,sim,,,
+C2-NS1,CARTEIRA_2,BBB,0.55,sim,2000000,nunca,500000,0,10,mensal,nao,0,,0.15
+C2-NS2,CARTEIRA_2,AA,0.6,nao,,,,,,,,,,

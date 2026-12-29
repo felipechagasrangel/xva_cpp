@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuração</title>
+<style>/*CSS*/</style>
+</head>
+<body data-role="trader">
+<header><h1>Configuração</h1><p class="sub">Premissas das cotações</p></header>
+<main style="padding-top:16px"><div id="problem"></div><div id="main"></div></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+/*QUOTE*/
+let C=null,busy=false;
+const say=(t,bad)=>$("problem").replaceChildren(el("p",{class:bad?"msg":"sub",role:bad?"alert":"status",style:"margin-bottom:10px"},t));
+const when=t=>new Date(t).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"});
+function draw(v){
+  const num=(x,ph)=>el("input",{size:"14",inputmode:"decimal",value:x==null?"":String(x).replace(".",","),placeholder:ph||""}),
+    I={mpor_days:num(v.mpor_days,"o de cada CSA"),paths:num(v.paths),pfe_quantile:num(v.pfe_quantile)},
+    drift=options(el("select"),[["carry","anda pelo diferencial de juros"],["zero","parado em média"]],v.pfe_fx_drift),who=user();
+  const row=(f,help)=>el("div",{style:"margin:0 0 16px"},el("div",{class:"form"},f),el("p",{class:"sub",style:"margin-top:4px"},help));
+  const need=(k,n)=>{const x=parse(I[k].value,n);if(x==null)throw new Error(`Preencha ${n}.`);return x;};
+  const save=el("button",{type:"button",class:"btn main",onclick:async()=>{if(busy)return;busy=save.disabled=true;
+    try{C=await api("config",{user:who.value,values:{mpor_days:parse(I.mpor_days.value,"MPOR"),paths:need("paths","Cenários"),pfe_quantile:need("pfe_quantile","Percentil do PFE"),pfe_fx_drift:drift.value}});draw(C.now);say("Salvo. Vale para as próximas cotações e para as que forem recalculadas.");}
+    catch(e){say(e.message,true);}finally{busy=save.disabled=false;}}},"Salvar");
+  $("main").replaceChildren(el("div",{class:"grid"},
+    el("section",{class:"card wide"},
+      row(field("MPOR (dias úteis)",I.mpor_days),"Vale para todos os CSAs, no lugar do MPOR de cada um. Vazio: o de cada CSA. Com 0, o colateral é sempre o do próprio dia: o risco que sobra é só o threshold e o MTA. Com os dois em zero, CVA e DVA são zero."),
+      row(field("Cenários",I.paths),"De 500 a 20.000, número par. O dobro de cenários leva o dobro do tempo e reduz o erro em 30%."),
+      row(field("Percentil do PFE (%)",I.pfe_quantile),"De 50 a 99,9."),
+      row(field("Câmbio no PFE",drift),"Só muda o PFE. Os VAs usam sempre o diferencial de juros."),
+      el("div",{class:"form"},field("Seu nome",who),save,el("button",{type:"button",class:"btn",onclick:()=>{draw(C.defaults);say("Padrões na tela. Falta salvar.");}},"Voltar aos padrões"))),
+    card("Mudanças",C.changes.length?"A mais recente primeiro. As cotações já calculadas não mudam":"Nenhuma até agora: valem os padrões do servidor",null,C.changes.length?[["Quando","Quem","Ficou"],C.changes.map(c=>[when(c.at),c.user,configText(c.values)])]:[["Padrão"],[[configText(C.defaults)]]],{wide:true})));
+}
+(async()=>{try{C=await api("config");draw(C.now);}catch(e){say(e.message+". Use o endereço completo impresso pelo servidor.",true);}})();
+</script>
+</body>
+</html>

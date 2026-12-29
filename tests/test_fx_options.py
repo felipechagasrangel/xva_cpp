@@ -37,7 +37,7 @@ def wait(q, d=None):
     d = d or desk
     for _ in range(1200):
         s = d.trader_view(q)
-        if s["status"] != "pricing":
+        if s["status"] != "pricing" and s.get("stress", {}).get("state") != "waiting":  # os cenarios chegam depois
             return s
         time.sleep(0.05)
     raise SystemExit("o calculo nao terminou")

@@ -487,9 +487,9 @@ static int base_tests() {
         }
         check(worst < 0.01, fmt("EPE de um forward = Black-Scholes em todas as datas (erro max %.2f%%)", 100 * worst));
         // PFE: quantil da lognormal
-        const double t = r.t_pfe[12], S = 100.0 * std::exp((0.07 - 0.5 * 0.0625) * t + 0.25 * std::sqrt(t) * 1.959964);
+        const double t = r.t_pfe[12], S = 100.0 * std::exp((0.07 - 0.5 * 0.0625) * t + 0.25 * std::sqrt(t) * 1.644854);
         const double q = S * std::exp(-0.03 * (2.0 - t)) - 105.0 * std::exp(-0.10 * (2.0 - t));
-        check(std::fabs(r.sets[0].pfe[12] / q - 1.0) < 0.015, fmt("PFE 97,5%% em 1 ano: %.3f x %.3f (fechada)", r.sets[0].pfe[12], q));
+        check(std::fabs(r.sets[0].pfe[12] / q - 1.0) < 0.015, fmt("PFE 95%% em 1 ano: %.3f x %.3f (fechada)", r.sets[0].pfe[12], q));
     }
     {
         // CSA com threshold, MTA, rounding e IA: o motor contra a regra de netting.hpp aplicada ao MtM do caminho

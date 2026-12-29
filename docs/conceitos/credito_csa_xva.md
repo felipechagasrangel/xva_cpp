@@ -228,7 +228,7 @@ exigido(V) = max(V − TH_cpty, 0) − max(−V − TH_own, 0) + IA
 | `mta_cpty`, `mta_own` | chamadas menores que isso não acontecem | colateral "atrasa" até MTA |
 | `rounding` | arredonda cada transferência | ruído pequeno |
 | `mpor_days` | *margin period of risk* (dias úteis) | o risco que sobra com colateral perfeito |
-| `margin_frequency_days` | periodicidade das chamadas | informativo (ver §3.5) |
+| `margin_frequency_days` | periodicidade das chamadas | colateral velho entre uma chamada e outra (ver §3.5) |
 | `rehypothecation` | o colateral recebido pode ser reusado | não afeta CVA, afeta muito o FVA (§6.3) |
 | `currency` | moeda do colateral | só BRL a CDI aqui |
 
@@ -271,9 +271,52 @@ O MTA torna o colateral **dependente do caminho**, porque o que se chama hoje de
 
 Essa é uma **escolha de modelo**: assumimos que fluxos de caixa e colateral se acertam juntos na liquidação. O modelo "Classical+" de Andersen, Pykhtin e Sokol é mais realista: no MPOR, nós continuamos pagando os nossos fluxos e a contraparte para de pagar os dela, e aí os picos são parcialmente reais. É o exercício 6.
 
-### 3.5 Limitação importante: a grade é a frequência das chamadas
+### 3.5 A frequência da margem escolhe a grade
 
-As chamadas de margem reais são **diárias**, mas o modelo só aplica o CSA nas datas da grade de exposição (`max_dt`, 1 mês no demo). Com threshold e MTA zero, isso não importa: o colateral só depende de `V(t − MPOR)`, que é calculado exatamente em cada data. Com MTA > 0, o "atraso" do colateral depende de quantas chamadas houve, e o modelo subestima o número delas. O correto seria um caminho diário de V, o que é caro. A aproximação usual é ajustar o MTA ou usar a "fórmula do MTA" de Gregory (exposição extra ≈ MTA/2).
+A simulação anda na frequência com que o CSA chama margem. No motor genérico, `GridKind::FromCsa` decide sozinho:
+
+| O CSA chama | Grade | Dias úteis entre datas |
+|---|---|---|
+| todo dia | diária | 1 |
+| toda semana | semanal | 5 |
+| a cada quinzena | quinzenal | 10 |
+| todo mês, ou não há CSA | mensal | 21 |
+
+- Toda data da grade tem chamada, com o MtM de `t − MPOR`.
+- A semanal e a quinzenal têm também as datas mensais: as curvas andam em baldes de 21 dias, e os perfis de EPE e PFE saem por mês. Essas datas também têm chamada.
+- Com mais de um CSA no netting set, vale a menor frequência. O CSA mais lento segue o próprio calendário, e o colateral dele fica parado entre as chamadas.
+- A cotação e o `calcular_carteira` usam essa regra. As carteiras de demonstração têm CSA mensal. O motor dos capítulos 5 e 6 (`demo_xva`) ignora a frequência e chama em toda data da grade.
+
+**Os CVAs ficam próximos.** Em toda grade, a exposição encontra um colateral com a idade do MPOR (três trades, até 3 anos, threshold de 100 mil, 4.000 cenários):
+
+| CSA e grade | CVA |
+|---|---|
+| diária | 5.061 |
+| semanal | 4.992 |
+| quinzenal | 4.916 |
+| mensal | 4.776 |
+
+**O que essa escolha não vê.** Entre duas chamadas o colateral envelhece, e a exposição cresce com a raiz do tempo. Uma grade só com as datas de chamada nunca olha esses dias. Para medir, rode o mesmo CSA com `GridKind::Daily`, que mostra os dias entre as chamadas (threshold e MTA zero, 4.000 cenários):
+
+| CSA, sempre na grade diária | CVA | Sobre o diário |
+|---|---|---|
+| diário | 4.610 | 1 |
+| semanal | 4.967 | 1,08 |
+| mensal | 6.395 | 1,39 |
+| sem CSA (grade mensal) | 23.820 | 5,2 |
+
+Com MPOR de 10 dias, o colateral do CSA mensal tem de 10 a 30 dias, e a média de `√(d/10)` é 1,39. Um atalho para incluir esse efeito sem a grade diária: somar meio intervalo de chamada ao MPOR. Na grade mensal, com MPOR de 20 dias, o CVA vai de 4.295 para 6.119.
+
+**Trade que vence entre duas chamadas.** O colateral dele volta no dia, como em §3.4: o motor refaz a última chamada só com os trades vivos. Sem isso, o saldo dele sobra até a próxima chamada. Numa versão anterior deste código, o CVA do CSA mensal saía 8.364 em vez de 6.395, quase todo o excesso nos dois meses em que um trade vencia. Como achar esse tipo de erro: rode cada trade sozinho (dava 1,39 em todos) e depois olhe a razão das EPEs mês a mês.
+
+**Custo.** Um swap pré x CDI, com 5.000 cenários e 14 threads. O tempo é o do preço com PFE e gregas, sem o estresse:
+
+| Grade | 5 anos: datas | tempo | 20 anos: datas | tempo |
+|---|---|---|---|---|
+| mensal | 60 | 0,1 s | 239 | 0,6 s |
+| quinzenal | 180 | 0,15 s | 717 | 1,3 s |
+| semanal | 300 | 0,2 s | 1.195 | 2,5 s |
+| diária | 1.260 | 0,9 s | 5.019 | 15 s |
 
 ### 3.6 Regra de bolso: quanto o CSA reduz a exposição
 

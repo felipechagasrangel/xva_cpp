@@ -54,7 +54,7 @@ def call(role, path, body=None, key=None, host=None):
 def wait(q):
     for _ in range(600):
         s = call("trader", f"quotes/{q}")[1]
-        if s["status"] != "pricing":
+        if s["status"] != "pricing" and s.get("stress", {}).get("state") != "waiting":  # os cenarios chegam depois
             return s
         time.sleep(0.05)
     raise SystemExit("o calculo nao terminou")
@@ -71,6 +71,20 @@ t = wait(q)
 f, inc = t["result"]["fva"], t["result"]["incremental"]
 E, lim = t["result"]["exposure"], t["result"]["pfe_limit"]
 check(lim > 0 and all(len(E[k]) == len(E["t"]) and max(E[k]) > 0 for k in ("pfe_before", "pfe_after", "pfe_alone")), "PFE antes, depois e isolado, com o limite do netting set")
+seen = desk.sales_view(q)
+check(seen["pfe_peak"] == max(E["pfe_alone"]) != max(E["pfe_after"]) and E["pfe_alone"][E["t"].index(seen["pfe_when"])] == seen["pfe_peak"] and seen["pfe_profile"] == [E["t"], E["pfe_alone"]] and seen["pfe_quantile"] == 0.95 and seen["mtm_new"] == t["result"]["mtm_new"] and not set(SECRET) & set(seen),
+      "Sales ve o MtM e o pico do PFE so dos trades pedidos, nao o do netting set nem o limite")
+tm, el = t["result"]["timing"], t["timing"]
+parts, late = [tm[k] for k in ("load", "setup", "pfe", "va", "greeks")], t["stress"]
+check(min(parts) > 0 and 0.9 * el["took"] - 0.5 < sum(parts) <= el["took"] and el["wait"] >= 0 and tm["split"] and 0 < tm["stress"] < late["took"] and tm["stress_runs"] > 0, f"tempo por etapa: todas medidas, e a soma cabe no total ({sum(parts):.2f} de {el['took']:.2f} s)")
+check(seen["timing"] == {k: el[k] for k in ("wait", "took", "n_paths")} and el["by"] and el["engine"], "Sales ve o tempo total, sem as etapas nem quem calculou")
+vertex = {k: {x["tenor"] for x in t["result"]["sensitivities"] if x["kind"] == k} for k in ("curve", "curve_vol")}
+check(all({0.0, 0.25, 0.5, 1.0} <= v for v in vertex.values()), "delta e vega dos juros por vertice: 3 e 6 meses, 1 ano e os anos seguintes")
+V, bands = t["result"]["vertices"], t["result"]["sensitivities"]
+di = [x for x in V if x["factor"] == "DI"]
+ratio = sum(x["value"][0] for x in di) / sum(x["value"][0] for x in bands if (x["kind"], x["factor"]) == ("curve", "DI"))
+check(di[0]["name"].startswith("DI1") and [x["date"] for x in di] == sorted({x["date"] for x in di}) and any(x["name"].startswith("DDI") for x in V) and 0.8 < ratio < 1.0 and "curve_buckets" not in t["result"],
+      f"DV01 por vertice: vencimentos de cada curva; a soma no DI e {ratio:.3f} da soma das faixas (taxa 252 contra continua)")
 check(status == 201 and t["status"] == "pending" and abs(f["mean"] - inc[2]) < 1e-6 * max(1, abs(inc[2])), "pedido calculado e na fila do trader")
 _, s = call("sales", f"quotes/{q}")
 raw = json.dumps(s) + json.dumps(call("sales", "quotes")[1])
@@ -120,7 +134,7 @@ C = {k: wait(call("sales", "quotes", {**new, "csa": c})[1]["id"]) for k, c in {"
      "wide": {**full, "threshold_cpty": 1e11, "threshold_own": 1e11}, "zero": {**full, "mta_cpty": 0}, "alone": {**full, "reuse": False},
      "client": {"posts": "client", "threshold_cpty": 0, "mta_cpty": 5e5, "mpor_days": 10}, "own": {"posts": "own", "threshold_own": 0, "mta_cpty": 5e5, "mpor_days": 10}}.items()}
 X = {k: v["result"]["incremental"] for k, v in C.items()}
-check(all(v["status"] == "pending" for v in C.values()) and X["full"] == X["mta"] and C["terms"]["result"]["csa_terms"] == {"posts": "both", "threshold_own": 1e6, "mta_own": 2e5, "reuse": True, **terms},
+check(all(v["status"] == "pending" for v in C.values()) and X["full"] == X["mta"] and C["terms"]["result"]["csa_terms"] == {"posts": "both", "threshold_own": 1e6, "mta_own": 2e5, "reuse": True, "margin": "monthly", **terms},
       "CSA por termos: 500 mil de MTA = o atalho antigo; o que falta do nosso lado copia o do cliente")
 check(X["one"][0] < X["full"][0] < X["long"][0] < X["none"][0] and X["full"][0] < X["terms"][0] and all(abs(a - b) < 1e-6 * max(1, abs(b)) for a, b in zip(X["wide"], X["none"])) and X["alone"][2] > X["full"][2] and X["alone"][0] == X["full"][0],
       "CVA cresce com MPOR e threshold; threshold enorme = sem CSA; sem reuso, o FVA sobe")
@@ -129,7 +143,7 @@ T = {k: C[k]["result"]["csa_terms"] for k in ("client", "own")}
 check(0 < X["client"][0] < X["full"][0] and X["none"][1] < X["client"][1] < 1.4 * X["none"][1] and X["none"][0] < X["own"][0] < 1.4 * X["none"][0] and 0 < X["own"][1] < X["full"][1]
       and T["client"]["posts"] == "client" and "threshold_own" not in T["client"] and T["own"]["posts"] == "own" and "threshold_cpty" not in T["own"],
       f"CSA unilateral: so o cliente entrega: CVA abaixo do bilateral, DVA acima do sem CSA; so nos: o contrario ({[round(X[k][i]) for k in ('none', 'full', 'client', 'own') for i in (0, 1)]})")
-check(all(call("sales", "quotes", {**new, "csa": c})[0] == 400 for c in ({**full, "posts": "client"}, {**full, "posts": "x"}, {"posts": "own", "threshold_cpty": 0, "mta_cpty": 1, "mpor_days": 10}, "x", None, {"mta_cpty": 1}, {**full, "mpor_days": 0}, {**full, "mpor_days": 2.5}, {**full, "mta_own": -1}, {**full, "outro": 1}, {**full, "reuse": "sim"}))
+check(all(call("sales", "quotes", {**new, "csa": c})[0] == 400 for c in ({**full, "posts": "client"}, {**full, "posts": "x"}, {"posts": "own", "threshold_cpty": 0, "mta_cpty": 1, "mpor_days": 10}, "x", None, {"mta_cpty": 1}, {**full, "mpor_days": -1}, {**full, "mpor_days": 2.5}, {**full, "mta_own": -1}, {**full, "outro": 1}, {**full, "reuse": "sim"}))
       and call("sales", "quotes", {**new, "rating": None, "csa": "none"})[0] == 400, "CSA invalido ou rating em branco: recusado")
 sets = desk.universe["sets"]
 check(any("csa_terms" in s for s in sets) and all(("csa_terms" in s) == s["csa"] for s in sets), "a busca recebe os termos do CSA de cada netting set")
@@ -202,7 +216,7 @@ def ask_for(k, rows, *a, head=HEAD + ",pair", who=("--new-rating", "A"), **m):
 usd = [f"{p},1,2e7,504,,,{'21' if 'asian' in p else ''},,,," for p in ("usd_cdi", "ndf_usd", "call_usd_asian", "ndf_usd_asian_float")]
 a, b = ask_for("u1", usd, head=HEAD), ask_for("u2", [x + ",USDBRL" for x in usd])
 for x in (a, b):
-    x.pop("seconds")
+    x.pop("seconds"), x.pop("timing")
 for t in b["trades"]:
     t["pair"] = ""
 check(a == b, "pedido antigo, sem a coluna do par = pedido em USDBRL, digito a digito")

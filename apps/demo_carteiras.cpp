@@ -16,6 +16,7 @@
 #include <thread>
 #include <vector>
 
+#include "qf/threads.hpp"
 #include "qf/xasset/explain.hpp"
 #include "qf/xasset/explain_sample.hpp"
 #include "xva_store.hpp"
@@ -30,7 +31,7 @@ static void parallel_for(std::size_t n, const std::function<void(std::size_t)>& 
     std::exception_ptr error;
     std::mutex mu;
     std::vector<std::thread> pool;
-    for (unsigned k = 0; k < std::min<std::size_t>(n, std::max(1u, std::thread::hardware_concurrency())); ++k)
+    for (unsigned k = 0; k < std::min<std::size_t>(n, qf::default_threads()); ++k)
         pool.emplace_back([&] {
             try {
                 for (std::size_t i; (i = next++) < n;) f(i);
@@ -52,7 +53,7 @@ struct Day {
 static int run(int argc, char** argv) {
     std::string store = "out/xva_store";
     int days = 12;
-    std::size_t paths = 1000;
+    std::size_t paths = 5000;
     std::uint64_t seed = 7;
     sample::DailyFiles files;
     for (int i = 1; i < argc; ++i) {

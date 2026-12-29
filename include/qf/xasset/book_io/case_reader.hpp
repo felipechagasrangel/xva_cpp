@@ -14,9 +14,11 @@ inline double threshold(const Row& r, const std::string& column) {
     return v;
 }
 
+inline const std::map<std::string, int> kMarginFrequency{{"diaria", 1}, {"semanal", 5}, {"quinzenal", 10}, {"mensal", gmc::kDaysPerBucket}};  // dias úteis entre chamadas
+
 inline void read_sets(Case& c, std::map<std::string, RatedSet>& sets, std::vector<std::pair<std::string, std::string>>& order) {
     Table t;
-    const std::vector<std::string> terms{"threshold_cliente", "threshold_nosso", "mta_cliente", "mta_nosso", "mpor_dias", "reuso", "valor_independente", "arredondamento", "saldo_colateral"};
+    const std::vector<std::string> terms{"threshold_cliente", "threshold_nosso", "mta_cliente", "mta_nosso", "mpor_dias", "frequencia_margem", "reuso", "valor_independente", "arredondamento", "saldo_colateral"};
     std::vector<std::string> optional = terms;
     optional.insert(optional.end(), {"limite_pfe", "salto_dolar"});
     read_table(t, c.folder, "netting_sets.csv", {"netting_set", "carteira", "rating", "lgd", "csa"}, optional, true, c.issues);
@@ -36,8 +38,12 @@ inline void read_sets(Case& c, std::map<std::string, RatedSet>& sets, std::vecto
                 k.mta_cpty = r.number("mta_cliente"), k.mta_own = r.number("mta_nosso");
                 k.independent_amount = r.number("valor_independente", 0.0), k.rounding = r.number("arredondamento", 0.0);
                 const double days = r.number("mpor_dias");
-                if (days != std::floor(days) || days < 1.0 || days > 60.0) throw std::invalid_argument("mpor_dias: dias uteis, de 1 a 60");
+                if (days != std::floor(days) || days < 0.0 || days > 60.0) throw std::invalid_argument("mpor_dias: dias uteis, de 0 a 60");
                 k.mpor_days = static_cast<int>(days);
+                const std::string& often = r.need("frequencia_margem");
+                const auto f = kMarginFrequency.find(often);
+                if (f == kMarginFrequency.end()) throw std::invalid_argument("frequencia_margem '" + often + "'. Use diaria, semanal, quinzenal ou mensal");
+                k.margin_frequency_days = f->second;
                 r.need("reuso"), k.rehypothecation = r.flag("reuso", true);
                 k.validate();
                 n.set.csa = k;

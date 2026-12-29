@@ -212,9 +212,10 @@ struct EngineTypes {
         std::uint32_t ns = 0;
         std::vector<std::uint32_t> trades;
         std::optional<double> balance;
-        std::vector<std::uint32_t> lag;      // por data de exposição: nó t - MPOR (kNone se t < MPOR)
+        std::vector<std::uint32_t> lag;      // por data de exposição: nó t - MPOR (kNone se t < MPOR); na devolução, o da última chamada
         std::vector<char> can_call;          // por data de exposição: há chamada de margem?
-        std::vector<std::uint32_t> used_by;  // por nó: data de exposição que o usa como defasado
+        std::vector<char> release;           // fora do calendário, mas um trade venceu: o colateral dele volta
+        std::vector<std::vector<std::uint32_t>> used_by;  // por nó: datas de exposição que o usam como defasado
     };
     // ---- extinguisher: um netting set por "mundo" -------------------------------------------
     // Dado o mercado, só o estado das referências falta saber, e ele é independente do mercado. Cada combinação de

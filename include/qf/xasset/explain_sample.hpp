@@ -137,6 +137,7 @@ private:
     int pick(int a, int b) { return a + static_cast<int>(uniform() * (b - a + 1)); }
     static Csa csa(double threshold, double mta) {
         Csa c;
+        c.margin_frequency_days = kDaysPerBucket;  // mensal, como a grade destas carteiras
         c.threshold_cpty = c.threshold_own = threshold;
         c.mta_cpty = c.mta_own = mta;
         return c;

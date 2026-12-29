@@ -79,7 +79,7 @@ O formato do histórico está no topo do script. Ele mostra cada beta com o erro
 py tools/xva_portal.py --betas trabalho/betas.csv --open
 ```
 
-`xva_dashboards.py` aceita a mesma opção.
+`xva_dashboards.py` aceita a mesma opção. A demonstração (`demo.py`) já usa o arquivo inventado.
 
 ## Limites
 

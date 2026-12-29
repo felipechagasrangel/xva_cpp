@@ -94,7 +94,7 @@ function pgValidacao(){
       [["MTA","Método","w","Delta","Erro padrão"],v.mta.map(r=>[compact(r.mta),r.method,nf(0).format(r.w*100)+"%",r.delta,r.se])],{wide:true}));}
   return[el("div",{class:"grid"},...out)];
 }
-const ST={settled:"encerrado",before_mpor:"antes do MPOR",off_schedule:"fora do calendário",unchanged:"nada a pedir",blocked_by_mta:"travada pelo MTA",called:"chamada feita"};
+const ST={settled:"encerrado",before_mpor:"antes do MPOR",off_schedule:"fora do calendário",released:"operação venceu, colateral volta",unchanged:"nada a pedir",blocked_by_mta:"travada pelo MTA",called:"chamada feita"};
 function strip(g,m,t){  // quando houve chamada e quando o MTA travou
   const W=560,L=62,Rr=74,X=v=>L+v/t.at(-1)*(W-L-Rr),s=sv("svg",{viewBox:`0 0 ${W} 48`});
   [["called","Feita","--ink"],["blocked_by_mta","MTA","--s4"]].forEach(([k,n,c],r)=>{const y=6+r*20;s.append(sv("text",{x:L-6,y:y+11,"text-anchor":"end"},n),sv("line",{x1:L,x2:W-Rr,y1:y+14,y2:y+14,stroke:css("--grid")}));

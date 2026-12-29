@@ -15,19 +15,26 @@ O estado da cotacao e deduzido dos eventos, que so crescem: e a trilha de audito
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 import math
-import queue
+import os
 import secrets
+import select
+import socket
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import calculadora
 import swaps
+import vertices
 import xva_http
+import xva_queue
 from calendario import amortization, schedule
 from plot_xva import compose
 
@@ -52,6 +59,11 @@ CDS = ("cds",)  # pair: a referencia; level: spread; joint: chance de ela quebra
 IN_CURRENCY = tuple(p for p in PRODUCTS if p == "usd_cdi" or "_usd" in p)  # aceitam outra moeda no lugar do dolar
 CSA = {"threshold_cpty": ("threshold do cliente", 1e11), "threshold_own": ("threshold nosso", 1e11), "mta_cpty": ("MTA do cliente", 1e11),
        "mta_own": ("MTA nosso", 1e11), "mpor_days": ("MPOR, em dias uteis", 60)}
+MARGIN = {"daily": 1, "weekly": 5, "biweekly": 10, "monthly": 21}  # dias uteis entre chamadas. Pedido gravado sem isto: mensal, como foi calculado
+# Premissas do calculo que valem para toda cotacao nova ou recalculada: {campo: (nome, minimo, maximo, inteiro?)}
+CONFIG = {"mpor_days": ("MPOR para todos os CSAs, em dias uteis", 0, 60, True), "paths": ("numero de cenarios", 500, 20000, True),
+          "pfe_quantile": ("percentil do PFE", 50, 99.9, False)}
+OWN_MPOR = 10  # o do CSA de um cliente novo pedido enquanto a configuracao manda no MPOR
 ADJUST = {"rates_bp": (-1000, 1000), "fx_pct": (-50, 100), "vol_pct": (-50, 200), "funding_bp": (-500, 500), "default_fx_pct": (-50, 200)}
 
 
@@ -87,7 +99,10 @@ def number(v, name, lo, hi):
 class Desk:
     """Regras do fluxo. Nao sabe nada de HTTP."""
 
-    def __init__(self, exe, store, day, paths, curves, market=None, market_pfe=None, pfe_fx_drift="carry", currencies=None, commodities=None, smile=None, cds=None):
+    def __init__(self, exe, store, day, paths, curves, market=None, market_pfe=None, pfe_fx_drift="carry", currencies=None, commodities=None, smile=None, cds=None,
+                 connect=None, calculators=1):
+        """`connect(deposito, versao do motor)` cria a fila; sem ele, a do proprio site. `calculators`: quantas rodam aqui
+        dentro, em threads. As telas passam 0 e usam processos a parte (calculadora.py)."""
         self.exe = Path(exe).resolve()
         self.store = Path(store)
         self.args = ["--day", str(day), "--paths", str(paths)] + (["--credit-curves", str(Path(curves).resolve())] if curves else [])
@@ -98,7 +113,12 @@ class Desk:
         self.args += ["--commodities", str(Path(commodities).resolve())] if commodities else []
         self.args += ["--smile", str(Path(smile).resolve())] if smile else []
         self.args += ["--cds", str(Path(cds).resolve())] if cds else []
-        self.lock = threading.RLock()
+        self.files = {k: Path(v).resolve() for k, v in zip(calculadora.FILES, (curves, market, market_pfe, currencies, commodities, smile, cds)) if v}
+        self.base = {"day": day, "paths": paths, "pfe-fx-drift": pfe_fx_drift}
+        self.lock, self.asked = threading.RLock(), {}
+        self.defaults = {"mpor_days": None, "paths": paths, "pfe_quantile": 95, "pfe_fx_drift": pfe_fx_drift}
+        self.changes = self.store / "config.jsonl"  # uma linha por mudanca; a ultima e a que vale
+        self.settings = [json.loads(x) for x in self.changes.read_text(encoding="utf-8").splitlines()] if self.changes.is_file() else []
         self.store.mkdir(parents=True, exist_ok=True)
         uni = self.store / "universe.json"
         self.calc(["--universe", str(uni.resolve())])
@@ -117,12 +137,68 @@ class Desk:
         for p in sorted(self.dir.glob("Q*")):
             if (p / "events.jsonl").exists():
                 self.quotes[p.name] = [json.loads(x) for x in (p / "events.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.jobs = queue.Queue()
-        for _ in range(2):
-            threading.Thread(target=self.worker, daemon=True).start()
+        self.engine = xva_queue.digest(self.exe)[:12]
+        depot = xva_queue.Depot(self.store / "insumos")
+        self.queue = connect(depot, self.engine) if connect else xva_queue.LocalQueue(depot)
+        self.blobs = {k: {"name": f.name, "blob": self.queue.depot.put(f)} for k, f in self.files.items()}  # antes de qualquer pedido
+        self.inputs = hashlib.sha256(json.dumps([self.engine, self.blobs, self.base], sort_keys=True).encode()).hexdigest()[:12]
+        self.queue.on_result = self.receive
+        for k in range(calculators):
+            c = calculadora.Calculator(self.exe, f"interna-{k + 1}", self.store / "calculadora")
+            threading.Thread(target=calculadora.work, args=(self.queue, c), daemon=True).start()
         for q, ev in self.quotes.items():  # calculo interrompido por uma parada do servidor
-            if self.state(q)["status"] == "pricing":
-                self.jobs.put((q, self.state(q)["version"]))
+            s = self.state(q)
+            if s["status"] == "pricing":
+                self.enqueue(q, s["version"])
+            elif s["stress"] == "waiting":
+                if s["inputs"] == self.inputs:
+                    self.enqueue(q, s["version"], ("stress",))
+                else:  # cenarios de um mercado ao lado de VAs de outro enganariam o trader
+                    self.log(q, "stress_failed", "motor", version=s["version"], error="o mercado ou o motor mudou desde a cotacao. Recote para ve-los")
+
+    def enqueue(self, q, version, parts=("main", "stress")):
+        """Publica os pedidos. Tudo o que o calculo usa vai na mensagem, ou e apontado por ela pelo hash. Os cenarios de
+        estresse levam mais tempo que todo o resto: vao a parte, e o preco nao espera por eles."""
+        s = self.state(q)
+        r, folder = s["request"], self.dir / q
+        o = {**self.base, **({"set": r["set"]} if r["set"] else {"new-rating": r["rating"], "csa": r["csa"] if isinstance(r["csa"], str) else ",".join([*(repr(float(r["csa"].get(k, 1e18))) for k in (*CSA, "reuse")), str(MARGIN[r["csa"].get("margin", "monthly")])])})}
+        c = s["config"]
+        o.update({k: x for k, x in (("mpor", c.get("mpor_days")), ("paths", c.get("paths")), ("pfe-fx-drift", c.get("pfe_fx_drift")),
+                                    ("pfe-quantile", c["pfe_quantile"] / 100 if c.get("pfe_quantile") else None)) if x is not None})
+        if r.get("client_fx_jump"):
+            o["client-fx-jump"] = r["client_fx_jump"]
+        o.update((k.replace("_", "-"), x) for k, x in s["adjust"].items())
+        swap = folder / "swaps.txt"
+        job = {"date": self.universe["date"], "quote": q, "version": version, "engine": self.engine, "files": self.blobs,
+               "request": (folder / "request.csv").read_text(encoding="utf-8"), "swaps": swap.read_text(encoding="utf-8") if swap.is_file() else None}
+        for part in parts:
+            self.asked[q, version, part] = time.perf_counter()
+            try:
+                self.queue.publish({**job, "part": part, "options": {**o, "part": part}})
+            except Exception as e:  # noqa: BLE001 - sem fila nao ha calculo: o Sales ve o erro e pode recotar
+                print(f"fila: {type(e).__name__}: {e}", flush=True)
+                self.receive({**job, "part": part, "error": "a fila de calculo nao respondeu. Tente recotar"})
+                break
+
+    def receive(self, m):
+        """Um resultado que chegou. Repetido, atrasado ou de cotacao desconhecida: ignora."""
+        with self.lock:
+            q, v, part = m["quote"], m["version"], m["part"]
+            if m["date"] != self.universe["date"] or q not in self.quotes:
+                return
+            s = self.state(q)
+            main = part == "main"
+            if s["version"] != v or (s["status"] != "pricing" if main else s["status"] == "error" or s["stress"] in ("done", "error")):
+                return
+            since, who = self.asked.pop((q, v, part), None), {k: str(m[k])[:80] for k in ("by", "engine") if k in m}
+            if "error" in m:
+                return self.log(q, "failed" if main else "stress_failed", "motor", version=v, error=str(m["error"])[:300], **who)
+            path = self.dir / q / (f"v{v}.json" if main else f"stress{v}.json")
+            draft = path.with_suffix(".part")
+            draft.write_text(json.dumps(m["result"], ensure_ascii=False), encoding="utf-8")
+            os.replace(draft, path)
+            took = m["took"]  # relogio da calculadora; a espera e o resto, no relogio do site
+            self.log(q, "priced" if main else "stressed", "motor", version=v, **({"inputs": self.inputs} if main else {}), wait=round(max(0.0, time.perf_counter() - since - took), 3) if since else 0.0, took=round(took, 3), **who)
 
     def calc(self, args):
         r = subprocess.run([str(self.exe), *self.args, *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
@@ -141,15 +217,21 @@ class Desk:
     @staticmethod
     def fold(events):
         """Dobra os eventos num estado: pricing, pending, approved, expired, rejected, won, lost ou error."""
-        s = {"status": "pricing", "version": 0, "adjust": {}, "approval": None, "error": None, "reason": None, "outcome": None}
+        s = {"status": "pricing", "version": 0, "adjust": {}, "approval": None, "error": None, "reason": None, "outcome": None, "stress": None, "inputs": None, "config": {}}
         for e in events:
             k = e["type"]
+            if k in ("submitted", "repriced", "requoted"):
+                s["config"] = e.get("config", {})  # sem isto, e de antes da pagina: os padroes do servidor
             if k == "submitted":
                 s.update(version=1, request=e["request"], sales=e["user"], at=e["at"])
             elif k in ("repriced", "requoted"):
-                s.update(status="pricing", version=e["version"], adjust=e["adjust"], approval=None, reason=None, error=None)
+                s.update(status="pricing", version=e["version"], adjust=e["adjust"], approval=None, reason=None, error=None, stress=None, inputs=None)
             elif k == "priced" and e["version"] == s["version"]:
                 s["status"] = "pending"
+                if "inputs" in e:  # sem isto, e de antes da separacao: os cenarios estao no proprio resultado
+                    s.update(inputs=e["inputs"], stress=s["stress"] or "waiting")
+            elif k in ("stressed", "stress_failed") and e["version"] == s["version"]:
+                s["stress"] = "done" if k == "stressed" else "error"
             elif k == "failed" and e["version"] == s["version"]:
                 s.update(status="error", error=e["error"])
             elif k == "approved":
@@ -163,12 +245,72 @@ class Desk:
         return s
 
     def result(self, q, version):
-        return json.loads((self.dir / q / f"v{version}.json").read_text(encoding="utf-8"))
+        """O resultado principal, com os cenarios de estresse se ja chegaram. Sem eles, nao ha a chave `scenarios`."""
+        r, late = json.loads((self.dir / q / f"v{version}.json").read_text(encoding="utf-8")), self.dir / q / f"stress{version}.json"
+        if "scenarios" not in r and late.is_file():
+            x = json.loads(late.read_text(encoding="utf-8"))
+            r["scenarios"], t, u = x["scenarios"], r["timing"], x["timing"]
+            if u["full"] > 0:  # so agora se sabe quanto a simulacao leva sem gregas
+                greeks = max(0.0, t["sweep"] - u["full"])
+                t.update(va=t["va"] - greeks, greeks=t["greeks"] + greeks, split=True)
+            t.update(stress=u["stress"], stress_runs=u["stress_runs"])
+        return r
+
+    def elapsed(self, q, version, who=()):
+        """Segundos na fila e na calculadora, medidos pelo servidor. None nas cotacoes de antes da medicao."""
+        e = next((e for e in self.quotes[q] if e["type"] == "priced" and e["version"] == version), {})
+        return {**{k: e[k] for k in ("wait", "took", *who) if k in e}, "n_paths": self.result(q, version)["n_paths"]} if "took" in e else None
 
     def find(self, q):
         if q not in self.quotes:
             raise Refused(404, "cotacao inexistente")
         return self.state(q)
+
+    # ---- configuracao -------------------------------------------------------------
+    @property
+    def config(self):
+        return {**self.defaults, **(self.settings[-1]["values"] if self.settings else {})}
+
+    def configure(self, body):
+        """Troca as premissas. So as cotacoes pedidas ou recalculadas daqui em diante mudam: cada uma guarda as suas."""
+        user, v = text(body.get("user"), "seu nome", 60, True), body.get("values")
+        if not isinstance(v, dict) or v.keys() != self.defaults.keys():
+            raise Refused(400, "configuracao incompleta")
+        for k, (name, lo, hi, whole) in CONFIG.items():
+            if v[k] is None and k == "mpor_days":
+                continue  # o de cada CSA
+            if v[k] != self.defaults[k]:
+                number(v[k], name, lo, hi)
+            if whole and v[k] != int(v[k]):
+                raise Refused(400, f"{name}: use um numero inteiro")
+        if v["paths"] % 2:
+            raise Refused(400, "numero de cenarios: precisa ser par, porque eles saem em pares opostos")
+        if v["pfe_fx_drift"] not in ("carry", "zero"):
+            raise Refused(400, "cambio do PFE: carry ou zero")
+        v = {**v, "paths": int(v["paths"]), "mpor_days": None if v["mpor_days"] is None else int(v["mpor_days"])}
+        with self.lock:
+            if v != self.config:
+                e = {"at": stamp(now()), "user": user, "values": v}
+                with open(self.changes, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(e, ensure_ascii=False) + "\n")
+                self.settings.append(e)
+            return self.config_view()
+
+    def config_view(self):
+        with self.lock:
+            return {"now": self.config, "defaults": self.defaults, "changes": self.settings[:-21:-1]}
+
+    @staticmethod
+    def terms(csa, config):
+        """O CSA como foi calculado: com o MPOR da configuracao, se ela manda nele."""
+        m = config.get("mpor_days")
+        if m is None or not csa or csa == "none":
+            return csa
+        return {**({"threshold_cpty": 0, "threshold_own": 0, "mta_cpty": 5e5, "mta_own": 5e5, "reuse": True} if csa == "mta" else csa), "mpor_days": m}
+
+    def universe_view(self):
+        c = self.config
+        return {**self.universe, "config": c, "sets": [{**s, "csa_terms": self.terms(s["csa_terms"], c)} if "csa_terms" in s else s for s in self.universe["sets"]]}
 
     # ---- acoes ------------------------------------------------------------------
     def submit(self, body):
@@ -178,7 +320,10 @@ class Desk:
             if ns not in {s["id"] for s in self.universe["sets"]}:
                 raise Refused(400, "netting set inexistente")
         else:
-            rating, csa = body.get("rating"), self.csa(body.get("csa", "none"))
+            csa = body.get("csa", "none")
+            if isinstance(csa, dict) and "mpor_days" not in csa and self.config["mpor_days"] is not None:  # a tela nem pergunta
+                csa = {**csa, "mpor_days": OWN_MPOR}
+            rating, csa = body.get("rating"), self.csa(csa)
             if rating not in self.universe["ratings"]:
                 raise Refused(400, "cliente novo: escolha o rating")
         jump = number(body.get("client_fx_jump") or 0, "salto do dolar no default do cliente, em %", -50, 200)
@@ -291,8 +436,8 @@ class Desk:
             if legs:
                 (self.dir / q / "swaps.txt").write_text("".join(legs), encoding="utf-8")
             self.quotes[q] = []
-            self.log(q, "submitted", user, request={"set": ns or None, "rating": rating, "csa": csa, "trades": clean, "note": note, "client_fx_jump": jump})
-        self.jobs.put((q, 1))
+            self.log(q, "submitted", user, request={"set": ns or None, "rating": rating, "csa": csa, "trades": clean, "note": note, "client_fx_jump": jump}, config=self.config)
+        self.enqueue(q, 1)
         return {"id": q}
 
     @staticmethod
@@ -301,8 +446,11 @@ class Desk:
         posts: "both" (bilateral), "client" ou "own" (unilateral: so o cliente entrega, ou so nos). Quem nao entrega nao tem threshold."""
         if v in ("none", "mta"):
             return v
-        if not isinstance(v, dict) or v.keys() - {*CSA, "reuse", "posts"} or v.get("posts", "both") not in ("both", "client", "own") or not isinstance(v.get("reuse", True), bool):
+        if not isinstance(v, dict) or v.keys() - {*CSA, "reuse", "posts", "margin"} or v.get("posts", "both") not in ("both", "client", "own") or not isinstance(v.get("reuse", True), bool):
             raise Refused(400, "CSA invalido")
+        margin = v.get("margin", "monthly")
+        if not isinstance(margin, str) or margin not in MARGIN:
+            raise Refused(400, "CSA: a margem e diaria, semanal, quinzenal ou mensal")
         out, posts = {"posts": v.get("posts", "both")}, v.get("posts", "both")
         idle = {"client": "threshold_own", "own": "threshold_cpty"}.get(posts)
         if v.get(idle) is not None:
@@ -314,10 +462,10 @@ class Desk:
             if x is None and k.endswith("_own"):
                 x = out.get(k.replace("_own", "_cpty"))  # so nos entregamos: nao ha o que copiar, e number() recusa
             out[k] = number(x, name, 0, hi)
-        m = number(out["mpor_days"], CSA["mpor_days"][0], 1, CSA["mpor_days"][1])
+        m = number(out["mpor_days"], CSA["mpor_days"][0], 0, CSA["mpor_days"][1])
         if m != int(m):
             raise Refused(400, "MPOR: use dias uteis inteiros")
-        return {**out, "mpor_days": int(m), "reuse": v.get("reuse", True)}
+        return {**out, "mpor_days": int(m), "reuse": v.get("reuse", True), "margin": margin}
 
     def pair(self, v):
         """O par do trade, se nao for o dolar. A lista e a do mercado carregado."""
@@ -368,31 +516,6 @@ class Desk:
         except ValueError as e:
             raise Refused(400, str(e)) from None
 
-    def worker(self):
-        while True:
-            q, v = self.jobs.get()
-            with self.lock:
-                s = self.state(q)
-                stale = s["version"] != v or s["status"] != "pricing"
-            if stale:
-                continue
-            r, folder, a = s["request"], (self.dir / q).resolve(), s["adjust"]
-            args = ["--request", str(folder / "request.csv"), "--out", str(folder / f"v{v}.json")]
-            if (folder / "swaps.txt").is_file():
-                args += ["--swaps", str(folder / "swaps.txt")]
-            args += ["--set", r["set"]] if r["set"] else ["--new-rating", r["rating"], "--csa", r["csa"] if isinstance(r["csa"], str) else ",".join(repr(float(r["csa"].get(k, 1e18))) for k in (*CSA, "reuse"))]
-            if r.get("client_fx_jump"):
-                args += ["--client-fx-jump", str(r["client_fx_jump"])]
-            for k, x in a.items():
-                args += [f"--{k.replace('_', '-')}", str(x)]
-            try:
-                self.calc(args)
-                with self.lock:
-                    self.log(q, "priced", "motor", version=v)
-            except Exception as e:  # noqa: BLE001 - o erro vira estado da cotacao
-                with self.lock:
-                    self.log(q, "failed", "motor", version=v, error=str(e) if isinstance(e, RuntimeError) else "o calculo nao terminou")
-
     def reprice(self, q, body):
         user, a = text(body.get("user"), "seu nome", 60, True), {}
         for k, (lo, hi) in ADJUST.items():
@@ -412,8 +535,8 @@ class Desk:
                 raise Refused(409, "a cotacao ainda esta sendo calculada")
             if s["status"] in ("won", "lost"):
                 raise Refused(409, "a cotacao ja foi encerrada")
-            self.log(q, "repriced", user, version=s["version"] + 1, adjust=a)
-        self.jobs.put((q, s["version"] + 1))
+            self.log(q, "repriced", user, version=s["version"] + 1, adjust=a, config=self.config)
+        self.enqueue(q, s["version"] + 1)
         return {"version": s["version"] + 1}
 
     def requote(self, q, body):
@@ -423,8 +546,8 @@ class Desk:
             s = self.find(q)
             if s["status"] not in ("expired", "rejected", "error"):
                 raise Refused(409, "so se recota uma cotacao vencida, recusada ou com erro")
-            self.log(q, "requoted", user, version=s["version"] + 1, adjust={})
-        self.jobs.put((q, s["version"] + 1))
+            self.log(q, "requoted", user, version=s["version"] + 1, adjust={}, config=self.config)
+        self.enqueue(q, s["version"] + 1)
         return {"version": s["version"] + 1}
 
     def approve(self, q, body):
@@ -507,10 +630,11 @@ class Desk:
         s = self.state(q)
         r = s["request"]
         return {"id": q, "status": s["status"], "version": s["version"], "at": s["at"], "sales": s["sales"], "set": r["set"],
-                "rating": r["rating"], "csa": r["csa"], "trades": r["trades"], "note": r["note"], "client_fx_jump": r.get("client_fx_jump", 0)}
+                "rating": r["rating"], "csa": self.terms(r["csa"], s["config"]), "trades": r["trades"], "note": r["note"], "client_fx_jump": r.get("client_fx_jump", 0),
+                **({"queue": self.queue.status((self.universe["date"], q, s["version"], "main"))} if s["status"] == "pricing" else {})}
 
     def sales_view(self, q):
-        """Lista do que PODE sair. O FVA do modelo, percentis, cenarios e deltas nunca vao para o Sales."""
+        """Lista do que PODE sair. O FVA do modelo, percentis, cenarios, deltas e limite nunca vao para o Sales. PFE: so o dos trades pedidos, isolados."""
         with self.lock:
             s = self.find(q)
             out = {**self.brief(q), "error": s["error"], "reason": s["reason"], "outcome": s["outcome"]}
@@ -521,6 +645,11 @@ class Desk:
             out.update(cva=i[0], dva=i[1], colva=i[3], bp_value=r["bp_value"], mtm_new=r["mtm_new"],
                        priced=[{k: v for k, v in t.items() if not k.startswith("vol_")} for t in r["trades"]],
                        adjusted=bool(s["adjust"]))
+            out["timing"] = self.elapsed(q, s["version"])
+            E = r["exposure"]
+            if E.get("pfe_alone"):
+                k = max(range(len(E["t"])), key=E["pfe_alone"].__getitem__)
+                out.update(pfe_peak=E["pfe_alone"][k], pfe_when=E["t"][k], pfe_profile=[E["t"], E["pfe_alone"]], pfe_quantile=r.get("pfe_quantile"))
             if s["status"] in ("approved", "won"):
                 f = s["approval"]["fva"]
                 out.update(fva=f, total=i[0] - i[1] + f + i[3], valid_until=s["approval"]["valid_until"], approved_by=s["approval"]["user"])
@@ -529,9 +658,14 @@ class Desk:
     def trader_view(self, q):
         with self.lock:
             s = self.find(q)
-            out = {**self.brief(q), "error": s["error"], "reason": s["reason"], "adjust": s["adjust"], "outcome": s["outcome"], "approval": s["approval"], "events": self.quotes[q]}
+            out = {**self.brief(q), "error": s["error"], "reason": s["reason"], "adjust": s["adjust"], "config": s["config"], "config_now": self.config, "outcome": s["outcome"], "approval": s["approval"], "events": self.quotes[q]}
             if s["status"] not in ("pricing", "error"):
-                out["result"] = self.result(q, s["version"])
+                late = next((e for e in self.quotes[q] if e["type"] in ("stressed", "stress_failed") and e["version"] == s["version"]), {})
+                out["stress"] = {"state": s["stress"], **{k: late[k] for k in ("wait", "took", "by", "error") if k in late}}
+                r = dict(self.result(q, s["version"]))
+                if (buckets := r.pop("curve_buckets", None)) is not None:  # as cotacoes antigas nao os tem
+                    r["vertices"] = vertices.from_quote(r["date"], buckets)
+                out["result"], out["timing"] = r, self.elapsed(q, s["version"], ("by", "engine"))
             return out
 
     def listing(self, role):
@@ -548,10 +682,11 @@ class Desk:
 
 
 def handler(desk, keys):
-    pages = {f"/{r}": compose(WEB / f"quote_{r}.html", {}) for r in (*keys, "history")}
+    pages = {f"/{r}": compose(WEB / f"quote_{r}.html", {}) for r in (*(k for k in keys if k != "calc"), "history", "config")}
 
     class Handler(xva_http.Handler):
         def route(self, method):
+            unread = method == "POST"
             try:
                 if not self.local():
                     raise Refused(403, "host recusado")  # outro site apontando para este endereco
@@ -563,9 +698,15 @@ def handler(desk, keys):
                 role, rest = parts[1], parts[2:]
                 if not secrets.compare_digest(self.headers.get("X-Key", "").encode(), keys[role].encode()):
                     raise Refused(403, "chave invalida para este perfil")
+                if method == "GET" and role == "calc":
+                    if len(rest) != 2 or rest[0] != "blob" or rest[1] not in {f["blob"] for f in desk.blobs.values()}:
+                        raise Refused(404, "arquivo inexistente")
+                    return self.send(200, desk.queue.fetch(rest[1]), "application/octet-stream")
                 if method == "GET":
                     if rest == ["universe"]:
-                        return self.send(200, desk.universe)
+                        return self.send(200, desk.universe_view())
+                    if rest == ["config"] and role == "trader":
+                        return self.send(200, desk.config_view())
                     if rest == ["history"] and role == "trader":
                         return self.send(200, desk.history())
                     if rest == ["quotes"]:
@@ -574,13 +715,18 @@ def handler(desk, keys):
                         return self.send(200, desk.sales_view(rest[1]) if role == "sales" else desk.trader_view(rest[1]))
                     raise Refused(404, "endereco inexistente")
                 size = int(self.headers.get("Content-Length") or 0)
-                if not 0 < size <= 100_000:
+                if not 0 < size <= (50_000_000 if role == "calc" else 100_000):
                     raise Refused(413, "pedido vazio ou grande demais")
+                unread = False
                 body = json.loads(self.rfile.read(size))
                 if not isinstance(body, dict):
                     raise Refused(400, "pedido invalido")
+                if role == "calc":
+                    return Handler.calc(self, rest, body)  # o portal empresta so as rotas
                 if role == "sales" and rest == ["quotes"]:
                     return self.send(201, desk.submit(body))
+                if role == "trader" and rest == ["config"]:
+                    return self.send(200, desk.configure(body))
                 if role == "sales" and rest == ["schedule"]:
                     return self.send(200, desk.schedule(body))
                 actions = {"sales": {"requote": desk.requote, "close": desk.close},
@@ -589,9 +735,43 @@ def handler(desk, keys):
                     return self.send(200, actions[rest[2]](rest[1], body))
                 raise Refused(404, "endereco inexistente")
             except Refused as e:
+                if unread:  # fechar com dados por ler derruba a conexao antes de a resposta chegar
+                    Handler.drain(self)
                 self.send(e.status, {"error": str(e)})
             except (ValueError, UnicodeDecodeError):
                 self.send(400, {"error": "pedido invalido"})
+
+        def drain(self):
+            try:
+                self.connection.settimeout(1)
+                self.rfile.read(min(max(int(self.headers.get("Content-Length") or 0), 0), 100_000))
+            except (OSError, ValueError):
+                pass
+
+        def connected(self):
+            """O cliente ja mandou tudo: se ha algo a ler, e o fim da conexao."""
+            try:
+                return not select.select([self.connection], [], [], 0)[0] or bool(self.connection.recv(1, socket.MSG_PEEK))
+            except OSError:
+                return False
+
+        def calc(self, rest, body):
+            """A fila do site, para calculadoras em outro processo (xva_queue.SiteClient)."""
+            if rest == ["take"]:
+                try:
+                    got = desk.queue.take(text(body.get("engine"), "motor", 64, True), text(body.get("name"), "nome", 80, True), number(body.get("wait"), "espera", 0, 20), lambda: Handler.connected(self))
+                except ValueError as e:
+                    raise Refused(409, str(e)) from None
+                try:
+                    return self.send(200, {"receipt": got[0], "job": got[1]} if got else {})
+                except OSError:
+                    return desk.queue.give_back(got[0]) if got else None
+            if rest == ["beat"]:
+                return self.send(200, desk.queue.beat(body.get("receipt")) or {})
+            r = body.get("result")
+            if rest != ["done"] or not isinstance(r, dict) or not {"date", "quote", "version", "part"} <= r.keys() or r["part"] not in ("main", "stress") or not ("error" in r or {"result", "took"} <= r.keys()):
+                raise Refused(400, "resultado invalido")
+            self.send(200, desk.queue.done(body.get("receipt"), r) or {})
 
         def do_GET(self):
             self.route("GET")
@@ -607,7 +787,7 @@ def options(p):
     p.add_argument("--exe", default=exe if exe.exists() else ROOT / "build" / "demo_quote")
     p.add_argument("--store", default=ROOT / "out" / "xva_store")
     p.add_argument("--day", type=int, default=11, help="dia das carteiras sinteticas")
-    p.add_argument("--paths", type=int, default=4000)
+    p.add_argument("--paths", type=int, default=5000)
     p.add_argument("--market", default="auto", help="mercado dos VAs. Padrao: data/implicito_DATA.txt (calibrar_mercado --quotes) da data mais recente de mercado_b3.py, ou o proprio, se nao houver. 'sintetico': as inventadas")
     p.add_argument("--market-pfe", help="mesma data, com vols historicas, para o PFE. Padrao: data/mercado_DATA.txt, quando --market e automatico")
     p.add_argument("--pfe-fx-drift", choices=("carry", "zero"), default="carry", help="cambio do PFE: diferencial de juros ou parado em media")
@@ -616,6 +796,43 @@ def options(p):
     p.add_argument("--smile", help="CSV de vol por delta ou strike (smile.hpp). Sem ele, uma vol so por ativo. Exemplo inventado: data/smile_ilustrativo.csv")
     p.add_argument("--cds", help="CSV de referencias de CDS (cds.hpp). Sem ele, a tela nao oferece CDS. Exemplo inventado: data/cds_ilustrativo.csv")
     p.add_argument("--credit-curves", help="CSV rating,tenor,spread_bp (ver anbima_curvas.py)")
+    p.add_argument("--fila", choices=("site", "rabbit"), default="site", help="rabbit: RabbitMQ, com o endereco em XVA_RABBIT_URL (docs/arquitetura/fila_de_calculo.md)")
+    p.add_argument("--deposito", help="pasta dos arquivos grandes, vista pelo site e pelas calculadoras. So com --fila rabbit")
+    p.add_argument("--calculadoras", type=int, help="quantas ligar nesta maquina. Padrao: 1 na fila do site, 0 no RabbitMQ")
+    calculadora.spare_cores(p)
+
+
+def open_desk(a):
+    """A mesa sem calculadora dentro: quem calcula sao processos a parte (start_crew)."""
+    connect = None
+    if a.fila == "rabbit":
+        if not os.environ.get("XVA_RABBIT_URL") or not a.deposito:
+            raise RuntimeError("--fila rabbit pede a variavel de ambiente XVA_RABBIT_URL e --deposito")
+        connect = lambda _, engine: xva_queue.RabbitQueue(os.environ["XVA_RABBIT_URL"], xva_queue.Depot(a.deposito), engine)  # noqa: E731
+    try:
+        desk = Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile, a.cds, connect, 0)
+    except ModuleNotFoundError as e:
+        raise RuntimeError(f"falta o pacote {e.name}") from None
+    except Exception as e:  # noqa: BLE001 - os erros do pika so existem com o pacote instalado
+        if connect and not isinstance(e, (OSError, RuntimeError)):
+            raise RuntimeError(f"RabbitMQ: {type(e).__name__}") from None
+        raise
+    if desk.config != desk.defaults:
+        print("Configuracao salva na tela, no lugar dos padroes: " + ", ".join(f"{k} = {v}" for k, v in desk.config.items() if v != desk.defaults[k]), flush=True)
+    if connect:
+        desk.queue.start()
+    return desk
+
+
+def calc_key():
+    """A chave das calculadoras. Para ligar uma de fora, defina XVA_CALC_KEY igual nos dois lados."""
+    return os.environ.get("XVA_CALC_KEY") or secrets.token_urlsafe(16)
+
+
+def start_crew(a, base, key):
+    n = a.calculadoras if a.calculadoras is not None else int(a.fila == "site")
+    args = ["--url", base, "--orfa", "5"] if a.fila == "site" else ["--fila", "rabbit", "--deposito", str(a.deposito)]
+    return calculadora.Crew(n, Path(a.exe).resolve(), args, {"XVA_CALC_KEY": key})
 
 
 def market_files(a, data=ROOT / "data"):
@@ -635,12 +852,15 @@ def main():
     p.add_argument("--port", type=int, default=8740)
     p.add_argument("--open", action="store_true", help="abre as duas telas no navegador")
     a = p.parse_args()
+    calculadora.keep_free(a)
     try:
-        desk = Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile, a.cds)
+        desk = open_desk(a)
     except (OSError, RuntimeError) as e:
         raise SystemExit(f"xva_quotes: {e}")
     keys = {r: secrets.token_urlsafe(16) for r in ("sales", "trader")}
-    server = xva_http.serve(a.port, handler(desk, keys))
+    calc = calc_key()
+    server = xva_http.serve(a.port, handler(desk, {**keys, "calc": calc}))
+    crew = start_crew(a, f"http://127.0.0.1:{server.server_port}", calc)
     urls = {r: f"http://127.0.0.1:{server.server_port}/{r}#k={k}" for r, k in keys.items()}  # apos o #, a chave nao vai na requisicao
     print(f"Sales:  {urls['sales']}\nTrader: {urls['trader']}\nCtrl+C para parar", flush=True)
     if a.open:
@@ -650,6 +870,8 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        crew.close()
 
 
 if __name__ == "__main__":

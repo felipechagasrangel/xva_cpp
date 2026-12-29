@@ -335,8 +335,8 @@ inline bool GenericEngine::needed(std::size_t k, std::size_t i) const {
     if (t.maturity <= i) return false;
     if (expo_of_node_[i] != kNone) return true;
     if (t.group == kNone) return false;
-    const std::uint32_t e = groups_[t.group].used_by[i];
-    return e != kNone && t.maturity > expo_[e];
+    const auto& used = groups_[t.group].used_by[i];
+    return std::any_of(used.begin(), used.end(), [&](std::uint32_t e) { return t.maturity > expo_[e]; });
 }
 
 }  // namespace qf::xa::gmc

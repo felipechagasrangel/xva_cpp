@@ -1,5 +1,7 @@
 // CSA bilateral e unilateral no motor: regra da chamada, conta fechada, simetrias, limites e deltas.
 #include <cstdio>
+#include <map>
+#include <set>
 #include <functional>
 
 #include "qf/xasset/audit.hpp"
@@ -229,6 +231,166 @@ int main() try {
         double left = 0.0;
         for (int m = 0; m < 4; ++m) left = std::max(left, std::fabs(sum[m] - x.current[m]));
         check(left < 1e-5 && std::any_of(x.events.begin(), x.events.end(), [](const auto& e) { return e.type == "csa"; }) && !same_csa(p.set.csa, c.set.csa), "explain: bilateral vira unilateral, o evento aparece e a soma fecha");
+    }
+    {  // a grade e a frequencia do CSA
+        auto often = [&](int days, double mta = 0.0, int mpor = 10) { Csa c = csa(Both, 1e5, mta, mpor); c.margin_frequency_days = days; return c; };
+        auto on = [&](GridKind g, const std::optional<Csa>& c, GenericConfig q) { q.grid = g; return official_run(s, set(c), q); };
+        auto same = [](const SetRun& a, const SetRun& b) { return a.v == b.v && a.r.t == b.r.t && a.r.sets[0].epe == b.r.sets[0].epe && a.r.sets[0].pfe == b.r.sets[0].pfe; };
+        const SetRun month = on(GridKind::FromCsa, often(21, 5e4), cfg), week = on(GridKind::FromCsa, often(5, 5e4), cfg), day = on(GridKind::FromCsa, often(1, 5e4), cfg);
+        check(same(month, on(GridKind::Monthly, often(21, 5e4), cfg)) && same(on(GridKind::FromCsa, std::nullopt, cfg), none), "grade pelo CSA: mensal ou sem CSA = a grade mensal, digito a digito");
+        check(same(day, on(GridKind::Daily, often(1, 5e4), cfg)), "grade pelo CSA: chamada diaria = a grade diaria, digito a digito");
+        const SetRun fort = on(GridKind::FromCsa, often(10, 5e4), cfg);
+        const auto grid = [](const SetRun& r) { return r.engine.config().grid; };
+        check(grid(month) == GridKind::Monthly && grid(fort) == GridKind::Biweekly && grid(week) == GridKind::Weekly && grid(day) == GridKind::Daily, "grade pelo CSA: diaria, semanal, quinzenal e mensal, cada um na sua");
+        auto count = [&](int step) { std::set<int> d; for (int x = 0; x < 756; x += step) d.insert(x); for (int x = 0; x < 756; x += 21) d.insert(x); return d.size() + 1; };
+        check(month.r.t.size() == 37 && fort.r.t.size() == count(10) && week.r.t.size() == count(5) && day.r.t.size() == 757 && count(5) == 181, "datas em 3 anos: as da frequencia e as mensais");
+        RatedSet two = set(often(21, 5e4));
+        two.set.trades[1].csa = often(1), two.set.trades[1].csa->id = "outro";
+        GenericConfig mix = cfg;
+        mix.grid = GridKind::FromCsa;
+        check(official_run(s, two, mix).engine.config().grid == GridKind::Daily, "grade pelo CSA: com dois CSAs, vale o de menor frequencia");
+        bool dates = true, seven = false;
+        for (int mpor : {10, 7}) {
+            const SetRun r = on(GridKind::Daily, often(5, 0.0, mpor), cfg);
+            const auto d = r.engine.dump_path(3);
+            double held = 0.0;
+            for (std::size_t e = 0; e < d.margin.size(); ++e) {
+                const auto& m = d.margin[e];
+                const int at = static_cast<int>(std::lround(d.t[e] * 252)) - mpor;
+                if (m.status == MarginStatus::Settled) break;
+                if (at < 0) { held = m.after; continue; }
+                const int today = at + mpor;
+                const bool ends = today == 504 || today == 630;  // vence um dos tres trades
+                dates = dates && (m.status == MarginStatus::OffSchedule) == (at % 5 != 0 && !ends) && (m.status == MarginStatus::Released) == (at % 5 != 0 && ends) && (at % 5 == 0 || ends || m.after == held);
+                seven = seven || (mpor == 7 && m.status == MarginStatus::Called);
+                held = m.after;
+            }
+        }
+        check(dates && seven, "chamada semanal na grade diaria: chama a cada 5 dias uteis, o colateral vale MPOR depois e fica parado entre as chamadas, com MPOR de 10 e de 7");
+        GenericConfig q = cfg;
+        q.n_paths = 4000, q.pfe = false;
+        const double stale = on(GridKind::Daily, often(5), q).v[0], fresh = on(GridKind::FromCsa, often(1), q).v[0];
+        check(stale > fresh, fmt("na grade diaria, chamar menos deixa mais risco: CVA de %.0f na semanal e %.0f na diaria", stale, fresh));
+        {   // na grade de cada CSA, toda data tem colateral de MPOR dias: os CVAs ficam perto
+            const double wk = on(GridKind::FromCsa, often(5), q).v[0], f = on(GridKind::FromCsa, often(10), q).v[0], m = on(GridKind::FromCsa, often(21), q).v[0];
+            check(std::max({std::fabs(wk / fresh - 1.0), std::fabs(f / fresh - 1.0), std::fabs(m / fresh - 1.0)}) < 0.12, fmt("cada CSA na sua grade: CVA de %.0f na diaria, %.0f na semanal, ", fresh, wk) + fmt("%.0f na quinzenal e %.0f na mensal", f, m));
+        }
+        for (int days : {5, 10}) {   // toda data chama, com o MtM de t - MPOR dos trades vivos
+            const Csa c = often(days);
+            const auto d = on(GridKind::FromCsa, c, cfg).engine.dump_path(3);
+            std::map<int, std::size_t> at;
+            for (std::size_t e = 0; e < d.mtm.size(); ++e) at[static_cast<int>(std::lround(d.t[e] * 252))] = e;
+            bool good = true;
+            int seen = 0;
+            for (const auto& [now, e] : at) {
+                const auto& m = d.margin[e];
+                if (now >= 10) good = good && (m.status == MarginStatus::Called || m.status == MarginStatus::Unchanged) && std::fabs(m.after - c.required(m.v_lag)) < 1e-6;
+                if (now >= 10 && now < 504 && at.count(now - 10)) good = good && std::fabs(m.v_lag - d.mtm[at[now - 10]]) < 1e-6 * (1.0 + std::fabs(m.v_lag)), ++seen;
+            }
+            check(good && seen > 40, days == 5 ? "grade semanal: toda data tem chamada, com o MtM de t - MPOR" : "grade quinzenal: toda data tem chamada, com o MtM de t - MPOR");
+        }
+        RatedSet mixed = set(often(5));   // um CSA mensal num netting set semanal
+        mixed.set.trades[1].csa = often(21), mixed.set.trades[1].csa->id = "outro";
+        {
+            GenericConfig z = cfg;
+            z.grid = GridKind::FromCsa;
+            const GenericEngine e = set_engine(s, s.market, mixed.rating, mixed.set, z);
+            const auto d = e.dump_path(3);
+            const std::size_t E = d.mtm.size();
+            int calls = 0, last = -1;
+            bool good = e.config().grid == GridKind::Weekly && d.margin.size() == 2 * E;
+            for (std::size_t k = 0; good && k < E; ++k) {
+                const int now = static_cast<int>(std::lround(d.t[k] * 252)), due = now < 10 ? -1 : (now - 10) / 21;
+                const auto &a = d.margin[2 * k], &b = d.margin[2 * k + 1];
+                const bool off_a = a.status == MarginStatus::OffSchedule, off_b = b.status == MarginStatus::OffSchedule;
+                good = !(off_a && off_b);
+                if (a.status == MarginStatus::Settled || b.status == MarginStatus::Settled) break;
+                if (due > last) good = good && !off_a && !off_b, ++calls;
+                else if (now >= 10) good = good && (off_a || off_b);
+                last = due;
+            }
+            check(good && calls > 20, fmt("CSA mensal num netting set semanal: segue o proprio calendario, %.0f chamadas, na 1a data em que cada uma ja vale", double(calls)));
+        }
+        // Entre chamadas o colateral envelhece de 10 a 30 dias, e a exposicao cresce com a raiz da idade: media de raiz(d/10) = 1,39
+        {
+            GenericConfig z = q;
+            z.grid = GridKind::Daily;
+            auto profile = [&](int days) { Csa c = csa(Both); c.margin_frequency_days = days; return official_run(s, set(c), z); };
+            const SetRun d = profile(1), m = profile(21);
+            double low = 1e9, high = 0.0;
+            for (int k = 1; k < 35; ++k) {
+                double a = 0.0, b = 0.0;
+                for (int j = 0; j < 21; ++j) a += m.r.sets[0].epe[21 * k + j], b += d.r.sets[0].epe[21 * k + j];
+                low = std::min(low, a / b), high = std::max(high, a / b);
+            }
+            check(low > 1.0 && high < 1.7 && std::fabs(m.v[0] / d.v[0] / 1.39 - 1.0) < 0.05, fmt("CSA mensal na grade diaria: CVA %.2f vezes o do diario, mes a mes entre %.2f e %.2f, sem pico quando um trade vence", m.v[0] / d.v[0], low, high));
+        }
+        {   // vence um trade entre duas chamadas: o saldo vira o da ultima chamada, so com os que ficaram
+            GenericConfig z = q;
+            z.grid = GridKind::Daily;
+            auto dump = [&](std::vector<GenericTrade> t) { RatedSet n = set(often(21, 0.0)); n.set.trades = std::move(t); return set_engine(s, s.market, n.rating, n.set, z).dump_path(7); };
+            const auto t = trades();
+            const auto all = dump(t), rest = dump({t[1], t[2]});
+            const Csa c = often(21);
+            const double left = c.required(rest.mtm[483]);  // a ultima chamada antes do dia 504 usou o MtM do dia 483
+            check(all.margin[503].after != all.margin[504].after && all.margin[504].status == MarginStatus::Released && std::fabs(all.margin[504].after - left) < 1e-6 * std::fabs(left) && all.margin[505].after == all.margin[504].after,
+                  "trade que vence entre duas chamadas: o colateral dele volta no dia, e o dos outros fica");
+        }
+        q = cfg, q.pfe = q.vega = false;
+        double worst = 0.0;
+        for (int days : {1, 5, 10, 21, 0}) {
+            q.grid = days == 21 ? GridKind::Daily : GridKind::FromCsa;
+            const RatedSet n = days ? set(often(days)) : mixed;
+            const SetRun r = official_run(s, n, q);
+            const std::size_t fx = s.market.scalar("USDBRL");
+            auto at = [&](double k) { Snapshot z = s; z.market.scalars[fx].S0 *= 1.0 + k; return va4(set_engine(z, z.market, n.rating, n.set, q).run()); };
+            const Va4 up = at(1e-6), dn = at(-1e-6);
+            for (const auto& g : sensitivity_rows(r.engine, r.r))
+                if (g.kind == "spot" && g.factor == "USDBRL")
+                    for (int m = 0; m < 3; ++m) { const double b = (up[m] - dn[m]) / 2e-4; worst = std::max(worst, std::fabs(g.value[m] - b) / (std::fabs(b) + 1e-3 * r.v[0])); }
+        }
+        {   // com MTA, a fita inteira e o hibrido derivam a mesma recursao, com a mesma chamada usada em mais de uma data
+            GenericConfig z = q;
+            z.n_paths = 64, z.grid = GridKind::Daily, z.mta_smooth = 0.10;
+            RatedSet n = set(often(21, 5e4));
+            const GenericEngine e = set_engine(s, s.market, n.rating, n.set, z);
+            const auto h = e.run(SensMode::Hybrid), t = e.run(SensMode::FullTape);
+            double g = 0.0, big = 0.0;
+            for (std::size_t c = 0; c < h.dcva.curve.size(); ++c)
+                for (std::size_t k = 0; k < h.dcva.curve[c].size(); ++k) g = std::max(g, std::fabs(h.dcva.curve[c][k] - t.dcva.curve[c][k])), big = std::max(big, std::fabs(t.dcva.curve[c][k]));
+            for (std::size_t k = 0; k < h.dcva.scalar.size(); ++k) g = std::max(g, std::fabs(h.dcva.scalar[k] - t.dcva.scalar[k]) / (1.0 + std::fabs(t.dcva.scalar[k])) * big);
+            check(big > 0.0 && g < 1e-9 * big, fmt("deltas com MTA e vencimento entre chamadas: hibrido = fita (%.0e)", g / big));
+        }
+        for (int days : {1, 5, 21}) {   // MPOR 0: o colateral e o do proprio dia, e so sobra o que o threshold e o MTA deixam
+            GenericConfig z = q;
+            z.n_paths = 64, z.grid = GridKind::FromCsa;
+            Csa zero = csa(Both, 0.0, 0.0, 0), left = csa(Both, 1e5, 0.0, 0);
+            zero.margin_frequency_days = left.margin_frequency_days = days;
+            const SetRun a = official_run(s, set(zero), z);
+            const RatedSet n = set(left);
+            const GenericEngine e = set_engine(s, s.market, n.rating, n.set, z);
+            const auto h = e.run(SensMode::Hybrid), t = e.run(SensMode::FullTape);
+            double g = 0.0, big = 0.0, idle = 0.0, epe = 0.0;
+            for (std::size_t k = 0; k < h.dcva.scalar.size(); ++k) g = std::max(g, std::fabs(h.dcva.scalar[k] - t.dcva.scalar[k])), big = std::max(big, std::fabs(t.dcva.scalar[k])), idle = std::max(idle, std::fabs(a.r.dcva.scalar[k]));
+            for (double x : h.sets[0].epe) epe = std::max(epe, x);
+            check(std::max({std::fabs(a.v[0]), std::fabs(a.v[1]), std::fabs(a.v[2])}) < 1e-3 && idle < 1e-6 * big && h.cva > 0.0 && epe <= 1e5 + 1e-6 && big > 0.0 && g < 1e-9 * big,
+                  fmt("MPOR 0, chamada a cada %.0f dias: VAs e deltas zero sem threshold; com ele, exposicao ate o threshold e hibrido = fita", double(days)));
+        }
+        std::printf("       delta de cambio, maior erro contra bump: %.1e\n", worst);
+        check(worst < 1e-2, "deltas nas grades diaria, semanal e quinzenal, com CSA mensal na diaria e na semanal = bump");
+        RatedSet old = set(often(5, 5e4));
+        old.set.trades.resize(1);
+        const QuoteTrade add{trades()[1], "Pre x CDI", 3e7, 3.0};
+        RatedSet all = old;
+        all.set.trades.push_back(add.trade);
+        q = cfg, q.grid = GridKind::FromCsa;
+        const auto shocks = standard_shocks(s, "BBB");
+        const Quote z = price_quote(s, old, {add}, q, shocks);
+        const SetRun r = official_run(s, all, q);
+        const Stress apart = price_stress(s, old, {add}, q, shocks);
+        bool ok = z.after == r.v && z.dates + 1 == r.r.t.size() && z.t.size() == 36 && z.epe_after == at_months(r.r, r.r.sets[0].epe) && z.pfe_after == r.r.sets[0].pfe && z.epe_before.size() == 36 && z.pfe_alone.size() == 36 && apart.scenarios.size() == z.scenarios.size();
+        for (std::size_t k = 0; ok && k < apart.scenarios.size(); ++k) ok = apart.scenarios[k].incremental == z.scenarios[k].incremental;
+        check(ok, "cotacao com CSA semanal: = rodada oficial, perfis de EPE e PFE nos mesmos meses, e o estresse a parte da os mesmos numeros");
     }
     std::printf("\n%s\n", g_failures ? (std::to_string(g_failures) + " FALHA(S)").c_str() : "TUDO OK");
     return g_failures != 0;

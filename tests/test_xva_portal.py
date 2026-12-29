@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import calculadora  # noqa: E402
 import xva_db  # noqa: E402
 import xva_http  # noqa: E402
 import xva_portal  # noqa: E402
@@ -36,7 +37,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     xva_db.load(tmp / "store", tmp / "xva.db")
 (tmp / "xva_report.html").write_text("<body><header></header>relatorio</body>", encoding="utf-8")
 (tmp / "segredo.html").write_text("segredo", encoding="utf-8")
-KEYS = {"portal": "chave-p", "sales": "chave-s", "trader": "chave-t"}
+KEYS = {"portal": "chave-p", "sales": "chave-s", "trader": "chave-t", "calc": "chave-c"}
 desk = xva_quotes.Desk(sys.argv[2], tmp / "store", 3, 400, None)
 
 
@@ -61,12 +62,21 @@ check(status == 200 and "HttpOnly" in cookie and "SameSite=Strict" in cookie, "a
 check([call(server, "/session", {"X-Key": k}, method="POST")[0] for k in ("chave-s", "chave-t", "")] == [403] * 3, "nenhuma outra chave abre")
 IN = {"Cookie": "outro=1; " + cookie.split(";")[0]}
 
-PAGES = ["/", "/carteira.html", "/explain.html", "/sales", "/trader", "/history", "/relatorio/xva_report"]
+PAGES = ["/", "/carteira.html", "/explain.html", "/sales", "/trader", "/history", "/config", "/relatorio/xva_report"]
 got = {p: call(server, p, IN) for p in PAGES}
-check(all(s == 200 and t.count('class="site"') == 1 for s, t, _ in got.values()), "as sete telas abrem, todas com o menu")
-menu = re.findall(r'<a href="([^"]+)"', re.search(r'<div class="site">.*?</div>', got["/"][1])[0])
-check([m.split("#")[0] for m in menu] == PAGES[:6] and all(call(server, m.split("#")[0], IN)[0] == 200 for m in menu), "todo link do menu leva a uma tela")
-check(all(f'aria-current=page>' in got[p][1] and re.search(r'href="([^"#]+)[^"]*" aria-current=page', got[p][1])[1] == p for p in PAGES[:6]), "o menu marca a tela atual")
+check(all(s == 200 and t.count('class="site"') == 1 for s, t, _ in got.values()), "as oito telas abrem, todas com o menu")
+bar = re.search(r'<div class="site">.*?</div>', got["/"][1])[0]
+menu = re.findall(r'<a href="([^"]+)"', bar)
+subs = {n: re.findall(r">([^<]+)</a>", x) for n, x in re.findall(r"<details><summary[^>]*>([^<]+)</summary><span>(.*?)</span></details>", bar)}
+check(subs == {"Carteira": ["Sensibilidades", "Explain"], "Cotação": ["Nova cotação", "Aprovação do FVA", "Histórico de cotações"]} and "/carteira.html#tab=sens" in menu, "submenus de Carteira e de Cotacao")
+on = {p: re.findall(r"<summary class=on>([^<]+)", got[p][1]) for p in PAGES}
+check(all(on[p] == ["Carteira"] for p in PAGES[1:3]) and all(on[p] == ["Cotação"] for p in PAGES[3:6]) and not on["/"] + on["/config"], "o grupo da tela atual fica marcado")
+check(all(t.count('<script id="theme">') == 1 and "[data-theme=dark]" in t for _, t, _ in got.values()) and '<script id="theme">' in call(server, "/sales")[1], "botao de tema em todas as telas, tambem na do Sales e no relatorio antigo")
+colors = (Path(xva_portal.WEB) / "theme.css").read_text(encoding="utf-8")
+dark = [re.sub(r"\s", "", x) for x in re.findall(r":root(?::not\(\[data-theme=light\]\)|\[data-theme=dark\])\{(.*?)\}", colors, re.S)]
+check(len(dark) == 2 and dark[0] == dark[1], "escuro pelo sistema e pelo botao: as mesmas cores")
+check([m.split("#")[0] for m in menu] == PAGES[:7] and all(call(server, m.split("#")[0], IN)[0] == 200 for m in menu), "todo link do menu leva a uma tela")
+check(all(f'aria-current=page>' in got[p][1] and re.search(r'href="([^"#]+)[^"]*" aria-current=page', got[p][1])[1] == p for p in PAGES[:7]), "o menu marca a tela atual")
 
 outside = {p: call(server, p) for p in PAGES}
 leak = [p for p, (_, t, _) in outside.items() if 'class="site"' in t or any(k in t for k in KEYS.values())]
@@ -95,12 +105,24 @@ except SystemExit as e:
     busy = "--port" in str(e)
 check(busy, "porta ocupada: erro claro, em vez de dois servidores na mesma porta")
 
+# A calculadora em outro processo, pelo endereco do portal
+far = xva_quotes.Desk(sys.argv[2], tmp / "longe", 3, 400, None, calculators=0)
+gate = start(far)
+q = far.submit({"user": "Vendas", "set": None, "rating": "AAA", "csa": "none", "trades": [{"product": "ndf_usd", "side": 1, "notional": 1e7, "maturity_days": 252, "level": None}]})["id"]
+crew = calculadora.Crew(1, sys.argv[2], ["--url", f"http://127.0.0.1:{gate.server_port}", "--orfa", "5"], {"XVA_CALC_KEY": KEYS["calc"]})
+end = time.monotonic() + 40
+while far.state(q)["status"] == "pricing" and time.monotonic() < end:
+    time.sleep(0.1)
+check(far.state(q)["status"] == "pending" and far.trader_view(q)["timing"]["by"] == "calculadora-1", "calculadora em outro processo atende pelo portal")
+check([call(gate, "/api/calc/take", {"X-Key": k}, {"engine": far.engine, "name": "x", "wait": 0})[0] for k in ("chave-p", "chave-s", "chave-t", "")] == [403] * 4, "nenhuma chave de tela entra na fila")
+crew.close()
+
 bare = start(None, "Falta compilar", tmp / "nao_existe.db")
 c2 = {"Cookie": call(bare, "/session", {"X-Key": "chave-p"}, method="POST")[2].split(";")[0]}
 s, t, _ = call(bare, "/", c2)
 check(s == 200 and "Falta compilar" in t and "xva_db.py load" in t and call(bare, "/sales", c2)[0] == 503 and call(bare, "/carteira.html", c2)[0] == 503,
       "sem motor compilado e sem banco: a pagina inicial abre e diz o que falta")
-for s in (server, bare):
+for s in (server, gate, bare):
     s.shutdown()
     s.server_close()
 print(f"\n{failures} FALHA(S)" if failures else "\nTUDO OK")

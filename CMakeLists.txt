@@ -250,6 +250,9 @@ if(Python3_Interpreter_FOUND)
     # Exposicao indireta a IBOV e S&P: conta, betas, estimador e servidor
     add_test(NAME bolsa COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_bolsa.py
              $<TARGET_FILE:demo_carteiras> ${CMAKE_BINARY_DIR}/bolsa)
+    # DV01 por vertice: datas de cada curva e a conta refeita remontando a curva
+    add_test(NAME vertices COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_vertices.py
+             $<TARGET_FILE:demo_carteiras> ${CMAKE_BINARY_DIR}/vertices)
     # Pasta da carteira: contas independentes, validador, comparador, adapter de exemplo e lote
     add_test(NAME carteira COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_carteira.py
              $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> ${CMAKE_BINARY_DIR}/carteira)
@@ -259,6 +262,9 @@ if(Python3_Interpreter_FOUND)
     # Fluxo de cotacao: Sales, trader, sigilo do FVA e curvas da ANBIMA
     add_test(NAME xva_quotes COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_xva_quotes.py
              $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/xva_quotes)
+    # Fila de calculo: calculadoras em outro processo, quedas, repeticao e RabbitMQ (simulado)
+    add_test(NAME fila COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_fila.py
+             $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/fila)
     # CSA bilateral e unilateral: tela (so com o Node), servidor, motor e banco
     find_program(NODE_EXECUTABLE node)
     add_test(NAME csa_fluxo COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_csa.py

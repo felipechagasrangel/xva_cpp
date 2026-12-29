@@ -71,7 +71,7 @@ struct Csa {
     double independent_amount = 0.0; // + recebemos, - entregamos
     double rounding = 0.0;           // arredonda cada transferência (0 = sem arredondamento)
     int mpor_days = 10;              // dias úteis
-    int margin_frequency_days = 1;   // periodicidade das chamadas (informativo: ver docs/conceitos/credito_csa_xva.md)
+    int margin_frequency_days = 1;   // dias úteis entre chamadas: 1 diária, 5 semanal, 10 quinzenal, 21 mensal. Escolhe a grade (GridKind::FromCsa)
     bool rehypothecation = true;     // colateral recebido pode ser reusado (financia a posição)
     std::string id;                  // identifica o acordo: trades com o mesmo id dividem o grupo de colateral
 

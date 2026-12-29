@@ -1,6 +1,6 @@
 # INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
 item,valor
 data,2026-12-23
-caminhos,4000
-quantil_pfe,0.975
+caminhos,5000
+quantil_pfe,0.95
 lgd_propria,0.6

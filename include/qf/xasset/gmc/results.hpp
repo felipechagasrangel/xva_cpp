@@ -32,7 +32,8 @@ enum class MarginStatus : unsigned char {
     OffSchedule,// fora do calendário de margem
     Unchanged,  // o exigido já era o saldo
     BlockedByMta,
-    Called
+    Called,
+    Released    // fora do calendário, mas um trade venceu: volta o colateral dele
 };
 struct MarginCall {
     MarginStatus status = MarginStatus::BeforeMpor;

@@ -58,7 +58,7 @@ O CVA é uma soma sobre as datas futuras: exposição × probabilidade de defaul
 
 ## Uso do limite
 
-Uso = pico do PFE 97,5% ÷ limite do netting set. No demo, os limites são inventados por rating. No trabalho, eles vêm do cadastro de crédito, e a definição de uso (pico, por prazo, com ou sem CSA) precisa ser a mesma da área de crédito.
+Uso = pico do PFE 95% ÷ limite do netting set. No demo, os limites são inventados por rating. Numa mesa real, eles vêm do cadastro de crédito, e a definição de uso (pico, por prazo, com ou sem CSA) precisa ser a mesma da área de crédito.
 
 ## Custo
 
@@ -72,3 +72,29 @@ Medido no demo (12 datas, 16 netting sets, 1.000 cenários): 85 s de CPU, contra
 4. **Estresse** custa uma simulação por cenário de mercado. Sem AAD, isso é pouco perto dos bumps de delta. Comece por rating e funding, que não simulam nada.
 
 Troque também o calendário: o demo só pula fins de semana ao gerar as datas de pagamento.
+
+## DV01, por faixa e por vértice
+
+A aba Sensibilidades e a tela do trader têm as duas visões do mesmo risco de juros:
+
+| | Por faixa de prazo | Por vértice da curva |
+|---|---|---|
+| O que sobe 1 bp | os **forwards** da faixa, por exemplo de 1 a 2 anos | a **taxa zero** de um vencimento, com as dos outros paradas |
+| Serve para | ver em que período está o risco | montar o hedge com o contrato daquele vencimento |
+
+| Curva | Vértices | Taxa |
+|---|---|---|
+| DI | contratos de DI1: 3 primeiros meses, trimestres até 2 anos, depois janeiros | 252, composta |
+| USD | os mesmos meses, com o código do DDI | linear/360 |
+| DAP, NTNB | 15 de maio dos anos ímpares e 15 de agosto dos pares, como as NTN-B | 252, composta |
+| SOFR e as outras moedas | 1, 3, 6 meses, 1 a 5, 7, 10, 15, 20 e 30 anos | linear/360 |
+| Curva futura de commodity | os mesmos prazos padrão, e não os vencimentos dos contratos | inclinação ao ano, contínua |
+
+- **Datas:** feriado e fim de semana passam para o dia útil seguinte, sempre no calendário nacional, inclusive no dólar.
+- **Conta:** nada é recalculado. O motor já dá o risco de cada mês, e entre dois vértices a forward é constante. Subir o vértice sobe os forwards desde o anterior e desce os até o próximo. Por isso vértices vizinhos podem ter sinais contrários.
+- **Soma:** a dos vértices é um pouco menor que a das faixas no DI, porque 1 bp na taxa 252 composta vale `1/(1+r)` bp na contínua que o motor usa.
+- **Taxa zero, e não par:** no DI é a taxa do próprio contrato. No SOFR, o swap de mercado cota a taxa par, e o DV01 dele é outro.
+- **SOFR e USD:** o da SOFR sobe só ela, com a USD parada. O da USD sobe as duas, com o spread parado.
+- **Trocar os vértices:** `RULES`, em `tools/vertices.py`.
+
+Teste: `tests/test_vertices.py` sobe a taxa de cada vértice, remonta a curva dia a dia e compara. Com forward constante, a diferença relativa é de 1e-11. Com degraus entre os vértices chega a 6e-4, porque o motor guarda a média do mês e o vértice pode cair no meio dele.

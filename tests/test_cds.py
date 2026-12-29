@@ -36,7 +36,7 @@ plain = xq.Desk(exe, tmp / "plain", 3, 1000, None)
 def wait(d, q):
     for _ in range(1200):
         s = d.trader_view(q)
-        if s["status"] != "pricing":
+        if s["status"] != "pricing" and s.get("stress", {}).get("state") != "waiting":  # os cenarios chegam depois
             return s
         time.sleep(0.05)
     raise SystemExit("o calculo nao terminou")

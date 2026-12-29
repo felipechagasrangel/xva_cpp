@@ -108,7 +108,7 @@ y.fx_jump = {"USDBRL", 0.10};             // e 10% se o terceiro quebrar
 
 Na cotação:
 
-- **Sales** informa "Dólar sobe se o cliente quebrar". É zero por padrão.
+- **Sales** não informa: o pedido sai com zero.
 - **Trader** vê sempre o cenário "Dólar +20% no default do cliente", e pode impor outro número em "Dólar no default".
 - O terceiro do extinguisher tem o seu próprio "Dólar sobe".
 

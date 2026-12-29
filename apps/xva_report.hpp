@@ -29,7 +29,7 @@ struct Timing {
 };
 struct Extra {
     std::string csa_mode;
-    double pfe_quantile = 0.975;
+    double pfe_quantile = 0.95;
     const GenericResult* no_csa = nullptr;  // a mesma carteira sem nenhum CSA
     const GenericResult* vega = nullptr;
     std::vector<Timing> timings;            // [0] só XVA, [1] híbrido
@@ -53,6 +53,7 @@ inline const char* name(MarginStatus s) {
         case MarginStatus::Settled: return "settled";
         case MarginStatus::BeforeMpor: return "before_mpor";
         case MarginStatus::OffSchedule: return "off_schedule";
+        case MarginStatus::Released: return "released";
         case MarginStatus::Unchanged: return "unchanged";
         case MarginStatus::BlockedByMta: return "blocked_by_mta";
         case MarginStatus::Called: return "called";
@@ -81,7 +82,7 @@ inline void meta(json::Writer& w, const GenericEngine& e, const Extra& x) {
     std::size_t trades = 0;
     for (const auto& s : e.netting_sets()) trades += s.trades.size();
     w.key("years") = e.node_time(e.n_nodes() - 1);
-    w.key("grid") = c.grid == GridKind::Daily ? "daily" : "monthly";
+    w.key("grid") = grid_name(c.grid);
     w.key("n_paths") = c.n_paths;
     w.key("antithetic") = c.antithetic;
     w.key("seed") = c.seed;

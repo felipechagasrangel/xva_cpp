@@ -23,7 +23,7 @@ const stats=a=>{const ap=a.filter(q=>q.fva!=null),won=a.filter(q=>q.status==="wo
 const select=(label,key,opts)=>el("label",{},label,options(el("select",{onchange:e=>{state[key]=e.target.value;draw();}}),opts,state[key]));
 function draw(){
   hideTip();const dates=[...new Set(H.map(q=>q.date))],out=[];
-  out.push(el("div",{class:"filters"},select("Desde","from",[["*","o início"],...dates.map(d=>[d,dm(d,1)])]),select("Situação","status",[["*","Todas"],...[...new Set(H.map(q=>q.status))].map(s=>[s,ST[s]])]),select("Agrupar por","by",Object.entries(BY).map(([k,v])=>[k,v[0]]))));
+  out.push(filterBar(select("Desde","from",[["*","o início"],...dates.map(d=>[d,dm(d,1)])]),select("Situação","status",[["*","Todas"],...[...new Set(H.map(q=>q.status))].map(s=>[s,ST[s]])]),select("Agrupar por","by",Object.entries(BY).map(([k,v])=>[k,v[0]]))));
   const A=H.filter(q=>(state.from==="*"||q.date>=state.from)&&(state.status==="*"||q.status===state.status)),S=stats(A);
   if(!A.length){$("main").replaceChildren(...out,el("p",{class:"note"},"Nenhuma cotação com estes filtros."));return;}
   out.push(el("div",{class:"tiles"},tile("Cotações",String(S.n),`${S.approved} aprovadas`),tile("Fecharam",S.hit==null?"–":pct(S.hit),`${S.won} fechadas, ${S.lost} perdidas`),tile("Margem média sobre o modelo",S.bp==null?"–":nf(1).format(S.bp)+" bp a.a.",S.margin==null?"":compact(S.margin)+" no total"),tile("Volume fechado",compact(S.volume)),tile("FVA cobrado nas fechadas",compact(S.fva))));

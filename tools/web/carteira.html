@@ -15,8 +15,8 @@
 /*LIB*/
 const DATA = /*DATA*/null;
 const M=[["cva","CVA","--s1"],["dva","DVA","--s2"],["fva","FVA","--s3"],["colva","ColVA","--s4"]],D=DATA.dates;
-const state={date:D.at(-1),book:DATA.books[0],measure:"total",ns:"*",tab:"geral"};
-for(const kv of location.hash.slice(1).split("&")){const[k,v]=kv.split("=").map(decodeURIComponent);if(k in state&&v)state[k]=v;}
+const state={date:D.at(-1),book:DATA.books[0],measure:"total",ns:"*",tab:"geral",dv:"band"};
+const fromHash=()=>{for(const kv of location.hash.slice(1).split("&")){const[k,v]=kv.split("=").map(decodeURIComponent);if(k in state&&v)state[k]=v;}};fromHash();
 const save=()=>history.replaceState(null,"","#"+Object.entries(state).map(kv=>kv.map(encodeURIComponent).join("=")).join("&"));
 const tot=v=>v.cva-v.dva+v.fva+v.colva,mv=v=>state.measure==="total"?tot(v):v[state.measure];
 const sv4=a=>state.measure==="total"?a[0]-a[1]+a[2]+a[3]:a[M.findIndex(q=>q[0]===state.measure)];
@@ -54,11 +54,16 @@ function sens(){
   const who=i=>g=>[...now].map(s=>["",s.id,sensOf(s,i[0],i[1],g)]).filter(r=>r[2]).sort((a,b)=>Math.abs(b[2])-Math.abs(a[2])).slice(0,6).map(r=>[r[0],r[1],fmt(r[2])]);
   const G=DATA.tenors,ladders=["curve","future"].flatMap(k=>factors(k).map(f=>[k,f])),vals=ladders.map(([k,f])=>G.map((_,g)=>sum(now,s=>sensOf(s,k,f,g)))),range=k=>extent(vals.filter((_,i)=>ladders[i][0]===k)),B=["0–1a","1–3a","3–5a",">5a"];
   const ladder=(kind,name,sub)=>{const y=B.map((_,g)=>sum(now,s=>sensOf(s,kind,null,g)));return card(name,sub,()=>bars({cats:B,every:1,unit:"R$",h:200,series:[{name:mName(),color:color(),y}],extra:who([kind,null])}),[["Faixa",mName()],B.map((b,i)=>[b,y[i]])]);};
+  // Duas visões do DV01: forwards por faixa, ou a taxa de cada vencimento da curva. Chave: vertex|DI|20280103|DI1F28
+  const dv=el("div",{class:"form",style:"grid-column:1/-1"},...[["band","DV01 por faixa de prazo"],["vertex","DV01 por vértice da curva"]].map(([k,t])=>el("button",{type:"button",class:"btn"+(state.dv===k?" main":""),"aria-pressed":String(state.dv===k),onclick:()=>{state.dv=k;draw();}},t)));
+  const nodes=["vertex","vertex_future"].flatMap(k=>factors(k).map(f=>{
+    const P=[...new Map(now.flatMap(s=>Object.keys(s.sens)).map(q=>q.split("|")).filter(q=>q[0]===k&&q[1]===f).map(q=>[+q[2],q[3]])).entries()].sort((a,b)=>a[0]-b[0]),y=P.map(([d])=>sum(now,s=>sensOf(s,k,f,d))),day=d=>`${String(d).slice(6)}/${String(d).slice(4,6)}/${String(d).slice(0,4)}`;
+    return P.length?card(f+" por vértice",`R$ por +1 bp ${k==="vertex"?"na taxa zero":"ao ano na inclinação"} de cada vencimento, com os outros parados · soma ${fmt(sum(y,x=>x))}`,()=>bars({cats:P.map(p=>p[1]),full:P.map(p=>p[1]+" · "+day(p[0])),tilt:true,unit:"R$",series:[{name:mName(),color:color(),y}],extra:i=>who([k,f])(P[i][0])}),[["Vértice","Vencimento",mName(),...now.map(s=>s.id)],P.map((p,i)=>[p[1],day(p[0]),y[i],...now.map(s=>sensOf(s,k,f,p[0]))])]):null;}));
   return[el("div",{class:"grid"},el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Qual netting set gera cada risco: "+mName()),el("p",{class:"sub"},"R$ por choque paralelo no fator. A cor compara os netting sets dentro de cada coluna"))),matrix("Netting set",rows,cols)),
-    ...ladders.map(([k,f],i)=>card(f+" por prazo",`R$ por +1 bp ${k==="future"?"ao ano na inclinação ":""}em todos os meses da faixa · soma ${fmt(sum(vals[i],x=>x))}`,()=>bars({cats:G,every:1,range:range(k),unit:"R$",series:[{name:mName(),color:color(),y:vals[i]}],extra:who([k,f])}),[["Faixa",mName(),...now.map(s=>s.id)],G.map((g,j)=>[g,vals[i][j],...now.map(s=>sensOf(s,k,f,j))])])),
+    dv,...(state.dv==="vertex"?nodes:ladders.map(([k,f],i)=>card(f+" por prazo",`R$ por +1 bp ${k==="future"?"ao ano na inclinação ":""}em todos os meses da faixa · soma ${fmt(sum(vals[i],x=>x))}`,()=>bars({cats:G,every:1,range:range(k),unit:"R$",series:[{name:mName(),color:color(),y:vals[i]}],extra:who([k,f])}),[["Faixa",mName(),...now.map(s=>s.id)],G.map((g,j)=>[g,vals[i][j],...now.map(s=>sensOf(s,k,f,j))])]))),
     ladder("credit","Spread das contrapartes","R$ por +1 bp no CDS de todas, por prazo"),ladder("funding","Captação e aplicação","R$ por +1 bp nas duas curvas"),
     el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Vegas: "+mName()),el("p",{class:"sub"},"Fatores PCA: R$ por +1% relativo na vol do fator. Ativos: R$ por +1 ponto de vol"))),matrix("Netting set",rows,vcols))),
-    el("p",{class:"note"},"As curvas são em taxa forward: o choque na faixa 1–2a sobe só os forwards daquele ano, não a taxa zero de 2 anos. Some as faixas até o vértice para obter o delta da taxa zero equivalente. A dica do gráfico lista os seis netting sets que mais pesam."+(factors("future").length?" Commodity: +1% é no preço em US$, com o dólar parado; USDBRL +1% é com o preço em US$ parado; a curva futura é a inclinação, em bp ao ano. A vega é a da vol do preço em reais.":""))];
+    el("p",{class:"note"},"Por faixa, o choque sobe só os forwards daquele prazo. Por vértice, sobe a taxa zero de um vencimento, com as dos outros paradas: isso sobe os forwards antes da data e desce os de depois. A dica do gráfico lista os seis netting sets que mais pesam."+(factors("future").length?" Commodity: +1% é no preço em US$, com o dólar parado; USDBRL +1% é com o preço em US$ parado; a curva futura é a inclinação, em bp ao ano. A vega é a da vol do preço em reais.":""))];
 }
 // A vol dos preços (VAs) e a do risco (PFE) podem ter origens diferentes. Rodada antiga: sem informação
 const volNote=v=>{if(!v||!v[0]&&!v[1])return"";const n={historica:"histórica",implicita:"implícita",sintetica:"sintética"},f=x=>n[x]||"não informada";
@@ -66,11 +71,11 @@ const volNote=v=>{if(!v||!v[0]&&!v[1])return"";const n={historica:"histórica",i
 function exposicao(){
   const now=chosen();if(!now.length)return[el("p",{class:"note"},"Sem netting sets nesta data.")];
   const long=now.reduce((a,s)=>s.exp[0].length>a.length?s.exp[0]:a,[]),add=k=>long.map((_,i)=>sum(now,s=>s.exp[k][i]||0)),one=now.length===1;
-  const S=[...(one?[["PFE 97,5%","--s1",now[0].exp[3]]]:[]),["EPE","--s2",add(1)],["−ENE","--s3",add(2).map(v=>-v)]];
+  const S=[...(one?[["PFE "+pctile(now[0].q),"--s1",now[0].exp[3]]]:[]),["EPE","--s2",add(1)],["−ENE","--s3",add(2).map(v=>-v)]];
   const use=now.filter(s=>s.limit).map(s=>[s.id,Math.max(...s.exp[3]),s.limit]).map(u=>[...u,100*u[1]/u[2]]).sort((a,b)=>b[3]-a[3]),hue=v=>css(v>100?"--pos":"--s1");
   const peak=[...now].map(s=>[s.id,Math.max(...s.exp[3]),s.exp[0][s.exp[3].indexOf(Math.max(...s.exp[3]))]]).sort((a,b)=>b[1]-a[1]);
   return[el("div",{class:"grid"},card(one?now[0].id:"Soma dos netting sets",one?(now[0].csa?"Já com o colateral do CSA":"Sem CSA"):"É a exposição que entra no CVA e no DVA: não há compensação entre contrapartes",()=>[legend(S.map(q=>[q[0],css(q[1]),1])),lines({w:1100,x:long,unit:"R$",series:S.map(q=>({name:q[0],color:css(q[1]),y:q[2]}))})],[["t (anos)",...S.map(q=>q[0])],long.map((t,i)=>[nf(2).format(t),...S.map(q=>q[2][i])])],{wide:true}),
-    card("Pico do PFE 97,5% por netting set","Quantis não se somam: não há um PFE da carteira aqui",()=>bars({w:1100,h:210,cats:peak.map(p=>p[0]),every:1,unit:"R$",series:[{name:"Pico do PFE",color:css("--s1"),y:peak.map(p=>p[1])}],extra:i=>[["","em",yr(peak[i][2])]]}),[["Netting set","Pico","Quando"],peak.map(p=>[p[0],p[1],yr(p[2])])],{wide:true}),
+    card(`Pico do PFE ${pctile(now[0].q)} por netting set`,"Quantis não se somam: não há um PFE da carteira aqui",()=>bars({w:1100,h:210,cats:peak.map(p=>p[0]),every:1,unit:"R$",series:[{name:"Pico do PFE",color:css("--s1"),y:peak.map(p=>p[1])}],extra:i=>[["","em",yr(peak[i][2])]]}),[["Netting set","Pico","Quando"],peak.map(p=>[p[0],p[1],yr(p[2])])],{wide:true}),
     use.length?card("Uso do limite de crédito",(n=>n?`${n} acima do limite: ${use.filter(u=>u[3]>100).map(u=>u[0]).join(", ")}`:"Ninguém acima do limite")(use.filter(u=>u[3]>100).length)+". Pico do PFE sobre o limite de cada netting set, %",()=>[legend([["Dentro do limite",css("--s1")],["Acima do limite",css("--pos")]]),bars({w:1100,h:210,cats:use.map(u=>u[0]),every:1,unit:"%",series:[{name:"Uso do limite, %",color:hue,y:use.map(u=>u[3])}],extra:i=>[["","pico do PFE",compact(use[i][1])],["","limite",compact(use[i][2])]]})],[["Netting set","Pico do PFE","Limite","Uso","Situação"],use.map(u=>[u[0],compact(u[1]),compact(u[2]),nf(0).format(u[3])+"%",u[3]>100?"acima do limite":"dentro"])],{wide:true}):null),
     el("p",{class:"note"},"EPE e ENE são descontadas; o PFE não é. Não compare os níveis."+volNote(now[0].vols))];
 }
@@ -199,10 +204,11 @@ function draw(){
   hideTip();if(outOfPeriod(DATA.live,DATA.last,state.date,D))return;if(!D.includes(state.date))state.date=D.at(-1);if(state.book!=="*"&&!DATA.books.includes(state.book))state.book=DATA.books[0];if(state.ns!=="*"&&!D.some(t=>sets(t).some(s=>s.id===state.ns)))state.ns="*";if(missing())return;
   const t=tabs.find(q=>q[0]===state.tab)||tabs[0];save();
   document.getElementById("title").textContent=bookName();document.getElementById("subtitle").textContent=`XVA e sensibilidades em ${dm(state.date,1)} · ${sets().length} netting sets`+(state.ns==="*"?"":` · só ${state.ns}`);
-  document.getElementById("nav").replaceChildren(...tabs.map(q=>el("button",{type:"button",role:"tab","aria-selected":String(q===t),onclick:()=>{state.tab=q[0];draw();}},q[1])));
-  document.getElementById("main").replaceChildren(el("div",{class:"filters"},periodSelect(DATA.live,DATA.last),select("Data","date",[...D].reverse().map(d=>[d,dm(d,1)])),select("Carteira","book",[...DATA.books.map(b=>[b,b]),["*","Todas"]]),select("Medida","measure",[["total","Total (CVA − DVA + FVA + ColVA)"],...M.map(q=>[q[0],q[1]])]),select("Netting set","ns",[["*","Todos"],...[...new Set([...sets().map(s=>s.id),...(state.ns==="*"?[]:[state.ns])])].map(s=>[s,s])])),...t[2]().filter(Boolean));
+  document.getElementById("nav").replaceChildren(...tabs.map(q=>el("button",{type:"button",role:"tab","aria-selected":String(q===t),onclick:()=>{state.tab=q[0];draw();}},q[1])));reveal(document.querySelector("#nav [aria-selected=true]"));
+  document.getElementById("main").replaceChildren(filterBar(periodSelect(DATA.live,DATA.last),select("Data","date",[...D].reverse().map(d=>[d,dm(d,1)])),select("Carteira","book",[...DATA.books.map(b=>[b,b]),["*","Todas"]]),select("Medida","measure",[["total","Total (CVA − DVA + FVA + ColVA)"],...M.map(q=>[q[0],q[1]])]),select("Netting set","ns",[["*","Todos"],...[...new Set([...sets().map(s=>s.id),...(state.ns==="*"?[]:[state.ns])])].map(s=>[s,s])])),...t[2]().filter(Boolean));
 }
 draw();
+addEventListener("hashchange",()=>{fromHash();draw();});  // o menu leva a uma aba desta mesma tela
 </script>
 </body>
 </html>

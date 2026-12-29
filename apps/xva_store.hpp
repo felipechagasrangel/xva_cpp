@@ -215,7 +215,7 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         mv.save();
     }
     Table ru(root, "runs", d, b.id, "schema,previous_date,n_paths,seed,grid,pfe_quantile,mta_smooth,seconds_official,seconds_explain,explain_runs,va_vols,pfe_vols");
-    ru.row(5, previous_date, cfg.n_paths, cfg.seed, cfg.grid == GridKind::Daily ? "daily" : "monthly", cfg.pfe_quantile,
+    ru.row(5, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
            cfg.mta_smooth, b.seconds_official, b.seconds_explain, extra, s.market.vol_source, s.pfe ? s.pfe->vol_source : s.market.vol_source);
     ru.save();
 }

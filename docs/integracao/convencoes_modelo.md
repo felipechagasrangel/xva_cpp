@@ -34,5 +34,6 @@ Copie para `trabalho/convencoes.md` e preencha lá. **Não preencha este arquivo
 | Funding | o colateral reduz o FVA? | | | |
 | CSA | threshold e MTA em que moeda? de quem? | | | |
 | CSA | MPOR em dias úteis ou corridos? | | | |
+| CSA | frequência da margem? que grade o sistema de origem usa em cada uma, inclusive na mensal? | | | |
 | EPE e ENE | descontadas? em que medida (preço ou histórica)? | | | |
 | PFE | quantil? vols históricas? líquido de colateral? | | | |

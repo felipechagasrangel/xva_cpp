@@ -88,7 +88,7 @@ int main() try {
         for (auto j = std::lround(12 * a); j < std::lround(12 * b); ++j) y += f[static_cast<std::size_t>(j)] / 12.0;
         return std::exp(-y);
     };
-    const double T = 2.0, t = 1.0, S0 = still.scalars[X].S0, z = 1.959963984540054, K = 5.8, Ko = 8.0, hist = 0.11, imp = 0.17;
+    const double T = 2.0, t = 1.0, S0 = still.scalars[X].S0, z = 1.6448536269514722, K = 5.8, Ko = 8.0, hist = 0.11, imp = 0.17;
     GenericMarket va = still, hm = still;
     va.scalars[X].vol = imp, hm.scalars[X].vol = hist;
     GenericConfig big;

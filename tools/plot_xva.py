@@ -28,14 +28,15 @@ def compose(template, data):
     # "<" escapado: um nome com </script> nao fecha o bloco
     blob = json.dumps(data, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     html = Path(template).read_text(encoding="utf-8")
+    web = {f: (HERE / "web" / f).read_text(encoding="utf-8") for f in ("theme.css", "theme.js", "base.css", "base.js")}
     if "/*QUOTE*/" in html:  # telas de cotacao: chamadas ao servidor e estado comuns
         html = html.replace("/*QUOTE*/", (HERE / "web/quote.js").read_text(encoding="utf-8"), 1)
-    for mark, text in (("/*CSS*/", (HERE / "web/base.css").read_text(encoding="utf-8")),
-                       ("/*LIB*/", (HERE / "web/base.js").read_text(encoding="utf-8")), ("/*DATA*/null", blob)):
+    for mark, text in (("/*CSS*/", web["theme.css"] + web["base.css"]),
+                       ("/*LIB*/", web["base.js"]), ("/*DATA*/null", blob)):
         if html.count(mark) != 1:
             fail(f"{template}: esperava uma marca {mark}")
         html = html.replace(mark, text, 1)
-    return html
+    return html.replace("</head>", f'<script id="theme">{web["theme.js"]}</script>\n</head>', 1)
 
 
 def render(template, data, out):

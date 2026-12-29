@@ -29,10 +29,10 @@ netting_set,C1-NS1,cva,148767.31,93.45
 netting_set,C1-NS1,dva,7932.80,39.19
 netting_set,C1-NS1,fva,49279.42,47.99
 netting_set,C1-NS1,colva,0.00,0.00
-netting_set,C1-NS2,cva,17169.14,22.52
-netting_set,C1-NS2,dva,17287.09,28.27
-netting_set,C1-NS2,fva,26503.56,36.41
-netting_set,C1-NS2,colva,22643.94,62.84
+netting_set,C1-NS2,cva,15951.17,10.92
+netting_set,C1-NS2,dva,19444.85,12.15
+netting_set,C1-NS2,fva,22752.22,18.53
+netting_set,C1-NS2,colva,23007.40,44.95
 netting_set,C2-NS1,cva,82042.14,48.46
 netting_set,C2-NS1,dva,92.01,1.79
 netting_set,C2-NS1,fva,55594.07,128.01
@@ -41,7 +41,7 @@ netting_set,C2-NS2,cva,29982.30,68.16
 netting_set,C2-NS2,dva,4467.03,50.77
 netting_set,C2-NS2,fva,59374.24,117.20
 netting_set,C2-NS2,colva,0.00,0.00
-total,TOTAL,cva,277960.88,150.39
-total,TOTAL,dva,29778.92,79.71
-total,TOTAL,fva,190751.29,243.99
-total,TOTAL,colva,27244.11,72.28
+total,TOTAL,cva,276612.92,103.09
+total,TOTAL,dva,31860.68,53.18
+total,TOTAL,fva,186752.65,168.20
+total,TOTAL,colva,27590.90,51.49

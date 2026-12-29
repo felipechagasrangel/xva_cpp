@@ -293,7 +293,7 @@ Em um caso com **MTA alto** (ex.: swap de 10M, *threshold* de 50k, MTA de 200k�
 
 - Mercado e carteira são sintéticos (mix de swaps, forwards e opções).
 - Largura de balde fixa em 1 mês (21 dias úteis).
-- Na grade mensal com CSA, incluem-se datas `t - MPOR` (600 nós em 25 anos), mas a chamada de margem é avaliada uma vez por mês; para margem diária/semanal real utiliza-se `GridKind::Daily`.
+- Na grade mensal com CSA, incluem-se datas `t - MPOR` (600 nós em 25 anos), mas a chamada de margem é avaliada uma vez por mês; para margem mais frequente utiliza-se `GridKind::FromCsa`, que roda na frequência do CSA (diária, semanal, quinzenal ou mensal).
 - **MVA** não está implementado. A **vega** tem medição própria em 8.4 e não entra na tabela 8.1.
 - Sensibilidade à correlação não está implementada.
 

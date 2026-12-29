@@ -150,6 +150,8 @@ private:
     template <class Want, class SlotOf>
     void compile_float(const GenericFloatLeg& l, const std::string& id, std::vector<FloatFlow>& out, Want&& want, SlotOf&& slot);
     void compile_trades();
+    void compile_calls();
+    bool every_date(const Csa& c) const { return cfg_.grid == GridKind::Monthly || c.margin_frequency_days <= grid_step(cfg_.grid); }  // chama em toda data da grade?
 
     // ---- engine_vol.hpp ----
     // Variâncias, drift e convexidade, cada uma com o seu reverso (vega)

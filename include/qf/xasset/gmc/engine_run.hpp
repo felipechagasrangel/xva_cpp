@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "qf/threads.hpp"
 #include "qf/xasset/gmc/engine_tape.hpp"
 
 namespace qf::xa::gmc {
@@ -33,6 +34,7 @@ inline GenericEngine::GenericEngine(GenericMarket mkt, std::vector<GenericNettin
     compile_dates_and_groups();
     compile_factors();
     compile_trades();
+    compile_calls();
     compile_exercise();
     compile_weights();
     compile_seconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -162,7 +164,7 @@ inline GenericResult GenericEngine::run(SensMode mode, const State* st) const {
         if (!(x > 0.0)) throw std::invalid_argument("GenericEngine: spot inicial precisa ser > 0");
     const std::size_t draws = cfg_.antithetic ? cfg_.n_paths / 2 : cfg_.n_paths;
     const std::size_t n_blocks = (draws + cfg_.batch - 1) / cfg_.batch;
-    unsigned nt = cfg_.n_threads ? cfg_.n_threads : std::max(1u, std::thread::hardware_concurrency());
+    unsigned nt = cfg_.n_threads ? cfg_.n_threads : default_threads();
     nt = static_cast<unsigned>(std::min<std::size_t>(nt, n_blocks));
 
     GenericResult r;

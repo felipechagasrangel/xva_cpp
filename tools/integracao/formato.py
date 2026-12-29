@@ -71,7 +71,7 @@ def pd_from_spread(spread, years, lgd):
 # ---- gravar ----
 TRADE_COLUMNS = ("trade netting_set produto lado ativo quantidade strike strike2 fixing vencimento media_inicio media_fim barreira barreira_tipo tocou "
                  "observacao extremo liquidacao cambio_fixo ptax quebra_conjunta").split()
-SET_COLUMNS = ("netting_set carteira rating lgd csa threshold_cliente threshold_nosso mta_cliente mta_nosso mpor_dias reuso valor_independente "
+SET_COLUMNS = ("netting_set carteira rating lgd csa threshold_cliente threshold_nosso mta_cliente mta_nosso mpor_dias frequencia_margem reuso valor_independente "
                "arredondamento saldo_colateral limite_pfe salto_dolar").split()
 LEG_COLUMNS = "trade perna lado tipo notional taxa percentual_cdi tenor inicio acumulado fixing fixing_seguinte".split()
 

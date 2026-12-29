@@ -238,7 +238,7 @@ void GenericEngine::margin_call(Work<T>& w, std::size_t g, std::size_t e, PathAd
     if (!alive) {  // tudo venceu: o colateral volta
         w.held[g] = T(0.0);
         carry = 0.0;
-    } else if (row && gr.can_call[e]) {
+    } else if (row && (gr.can_call[e] || gr.release[e])) {
         const T req = required(gr.csa, v);
         const double delta = value_of(req) - value_of(w.held[g]);
         const double mta = delta > 0.0 ? gr.csa.mta_cpty : gr.csa.mta_own;
@@ -278,7 +278,7 @@ void GenericEngine::margin_call(Work<T>& w, std::size_t g, std::size_t e, PathAd
     if (boundary) {
         auto& m = w.margin[e * G + g];
         m.v = v;
-        m.call_date = alive && row && gr.can_call[e];
+        m.call_date = alive && row && (gr.can_call[e] || gr.release[e]);
         m.dead = !alive;
         m.after = value_of(w.held[g]);
     }
@@ -302,7 +302,8 @@ void GenericEngine::record_margin(const Work<T>& w, std::size_t g, std::size_t e
     if (gr.lag[e] == kNone) return;
     m.required = gr.csa.required(m.v_lag);
     const double delta = m.required - m.before, mta = delta > 0.0 ? gr.csa.mta_cpty : gr.csa.mta_own;
-    m.status = !gr.can_call[e]           ? MarginStatus::OffSchedule
+    m.status = gr.release[e]             ? MarginStatus::Released
+               : !gr.can_call[e]         ? MarginStatus::OffSchedule
                : delta == 0.0            ? MarginStatus::Unchanged
                : std::fabs(delta) < mta  ? MarginStatus::BlockedByMta
                                          : MarginStatus::Called;

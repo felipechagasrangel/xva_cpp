@@ -26,8 +26,8 @@ inline bool GenericEngine::scatter_date(Work<double>& w, const PathAdjoint& pa, 
             for (std::size_t m = 0; m < kMeasures; ++m) wt[m] += v[m];
         };
         if (t.group != kNone) {
-            const std::uint32_t u = groups_[t.group].used_by[i];
-            if (u != kNone && t.maturity > expo_[u]) add(pa.wLag[u * G + t.group]);
+            for (std::uint32_t u : groups_[t.group].used_by[i])
+                if (t.maturity > expo_[u]) add(pa.wLag[u * G + t.group]);
             if (i == 0) add(pa.wInit[t.group]);
         }
         if (wt == Vec{}) continue;
