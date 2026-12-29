@@ -7,6 +7,7 @@ A tela Carteira responde "quanto é o XVA hoje e de onde vem o risco". Estas qua
 | Fluxos | Quanto entra e sai, e quando? | soma dos valores presentes = MtM |
 | Estresse | E se o mercado, o crédito ou o funding piorarem? | cada cenário = rodada completa com o mercado chocado |
 | FTP | Quanto seria o FVA com outra curva de FTP? | com a curva do dia, a conta refaz o FVA oficial ([como funciona](fva_por_ftp.md)) |
+| Bolsa | Quanto o XVA muda se o IBOV ou o S&P cair 1%? | a conta refeita dos CSVs, balde a balde ([como funciona](exposicao_bolsa.md)) |
 | Memória de cálculo (Excel) | Como a auditoria refaz o XVA de um netting set? | a planilha refaz o XVA oficial ([como funciona](memoria_de_calculo.md)) |
 | No tempo | Em que ano nasce o XVA de hoje? | soma dos períodos = XVA oficial |
 | Exposição e limites | Quem está perto do limite de crédito? | usa o PFE já gravado |

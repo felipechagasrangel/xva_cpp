@@ -71,6 +71,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 |---|---|
 | [explain_diario.md](arquitetura/explain_diario.md) | Por que o XVA mudou de um dia para o outro, com fixing oficial e commodity separada do dólar; slippage, armazenamento e dashboards |
 | [visoes_carteira.md](arquitetura/visoes_carteira.md) | Fluxos futuros, estresse, uso de limite e em que ano o XVA nasce: como cada número é feito e conferido |
+| [exposicao_bolsa.md](arquitetura/exposicao_bolsa.md) | Quanto o XVA muda se o IBOV ou o S&P cair 1%, sem ter operação sobre índice: betas, hedge aproximado e limites |
 | [cotacao_intraday.md](arquitetura/cotacao_intraday.md) | Quanto um trade novo muda o XVA do netting set, percentis do FVA e aprovação do trader antes do Sales |
 | [memoria_de_calculo.md](arquitetura/memoria_de_calculo.md) | Excel com fórmulas para a auditoria refazer o XVA de um netting set numa data do passado: conta, fluxos e fixings |
 | [banco_sqlite.md](arquitetura/banco_sqlite.md) | Dos CSVs diários ao SQLite: carga, conferência, tabelas e consultas |

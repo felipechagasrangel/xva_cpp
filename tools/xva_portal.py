@@ -29,9 +29,9 @@ REPORTS = (("xva_report", "Relatório da simulação", "Exposição, XVAs, delta
            ("xva_daily", "Simulação em grade diária", "O mesmo relatório, com passos diários"))
 
 
-def handler(desk, why, db, out, keys):
+def handler(desk, why, db, out, keys, betas=None):
     """desk pode ser None (why diz o motivo): o resto do portal funciona sem a cotacao."""
-    Dash = xva_dashboards.handler(db)
+    Dash = xva_dashboards.handler(db, betas)
     Quote = xva_quotes.handler(desk, {r: keys[r] for r in ("sales", "trader")})
     style = (WEB / "menu.css").read_text(encoding="utf-8")
     links = {"/": ("Início", "/"), "/carteira.html": ("Carteira", "/carteira.html"), "/explain.html": ("Explain", "/explain.html")}
@@ -64,7 +64,7 @@ def handler(desk, why, db, out, keys):
         reports = [{"name": n, "what": w, "state": None, "href": f"/relatorio/{f}"} for f, n, w in REPORTS if (out / f"{f}.html").is_file()]
         if reports:
             groups.append({"title": "Relatórios do motor", "items": reports})
-        return compose(WEB / "portal.html", {"subtitle": "Dados sintéticos, só neste computador", "groups": groups})
+        return compose(WEB / "portal.html", {"subtitle": "Dados sintéticos", "groups": groups})
 
     class Portal(xva_http.Handler):
         def inside(self):
@@ -111,6 +111,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     xva_quotes.options(p)
     p.add_argument("--db", default=ROOT / "out" / "xva.db", help="banco da carteira e do explain (xva_db.py load)")
+    p.add_argument("--betas", help="CSV de betas contra IBOV e S&P (bolsa.py), para a aba Bolsa. Exemplo inventado: data/betas_ilustrativo.csv")
     p.add_argument("--port", type=int, default=8760)
     p.add_argument("--open", action="store_true", help="abre no navegador")
     a = p.parse_args()
@@ -123,7 +124,7 @@ def main():
             desk = xva_quotes.Desk(a.exe, a.store, a.day, a.paths, a.credit_curves, *xva_quotes.market_files(a), a.pfe_fx_drift, a.currencies, a.commodities, a.smile, a.cds)
         except (OSError, RuntimeError) as e:
             why = f"A calculadora de cotação falhou: {e}"
-    server = xva_http.serve(a.port, handler(desk, why, Path(a.db), Path(a.db).resolve().parent, keys))
+    server = xva_http.serve(a.port, handler(desk, why, Path(a.db), Path(a.db).resolve().parent, keys, a.betas))
     base = f"http://127.0.0.1:{server.server_port}"
     print(f"Portal:   {base}/#k={keys['portal']}" + (f"\nSo Sales: {base}/sales#k={keys['sales']}" if desk else f"\n{why}") + "\nCtrl+C para parar", flush=True)
     if a.open:

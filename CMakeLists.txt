@@ -247,6 +247,9 @@ if(Python3_Interpreter_FOUND)
     # CSV -> SQLite: carga, recarga, recusa de dado que nao fecha, cotacoes e telas ao vivo
     add_test(NAME xva_db COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_xva_db.py
              $<TARGET_FILE:demo_carteiras> $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/xva_db)
+    # Exposicao indireta a IBOV e S&P: conta, betas, estimador e servidor
+    add_test(NAME bolsa COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_bolsa.py
+             $<TARGET_FILE:demo_carteiras> ${CMAKE_BINARY_DIR}/bolsa)
     # Pasta da carteira: contas independentes, validador, comparador, adapter de exemplo e lote
     add_test(NAME carteira COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_carteira.py
              $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> ${CMAKE_BINARY_DIR}/carteira)

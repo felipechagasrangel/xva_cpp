@@ -7,7 +7,7 @@
   carteira.html   XVAs e sensibilidades da carteira, e quem carrega cada numero
   explain.html    por que o numero mudou de D-1 para D, e o slippage do hedge
 
-Opcoes: --last N (so as ultimas N datas), -o PASTA (saida dos HTMLs), --port. Lendo os CSVs, confere antes
+Opcoes: --last N (so as ultimas N datas), -o PASTA (saida dos HTMLs), --port, --betas ARQ.csv (aba Bolsa, ver bolsa.py). Lendo os CSVs, confere antes
 que tudo fecha e para com erro se nao; no banco, essa conferencia ja foi feita na carga.
 O servidor so le o banco e so escuta em 127.0.0.1. Uma carga nova aparece ao recarregar a pagina.
 """
@@ -20,6 +20,7 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import bolsa
 import ftp
 import xva_http
 from plot_xva import compose, fail, render
@@ -89,7 +90,29 @@ def frame(st):
     return {"dates": st.dates, "books": sorted({b for d in st.dates for b in st.parts[d]}), "tenors": [n for _, n in TENORS]}
 
 
-def details(st, d, b, sens=None, vols=None):
+def load_betas(path):
+    """(betas, o que a pagina recebe). Sem arquivo ou com arquivo errado, a aba Bolsa diz o motivo e nao mostra numero."""
+    if not path:
+        return None, None
+    try:
+        betas = bolsa.read_betas(path)
+    except bolsa.BetaError as e:
+        return None, {"error": str(e)}
+    return betas, bolsa.for_page(betas)
+
+
+def index_history(st, b, betas):
+    """{data: {netting set: {coluna de beta: [cva, dva, fva, colva]}}}: queda de 1%, com os betas de hoje. None onde falta beta."""
+    out = {}
+    for d in st.dates:
+        if b in st.parts[d]:
+            agg, rating = aggregate(load_sens(st, d, b), vols_of(st, d)), {r["netting_set"]: r["rating"] for r in st.read("netting_sets", d, b)}
+            x = {s: bolsa.exposure(agg.get(s, {}), r, betas) for s, r in rating.items()}
+            out[d] = {s: {k: [sig(q) for q in v] for k, v in bolsa.fall(e["rows"], betas).items()} if "rows" in e else None for s, e in x.items()}
+    return out
+
+
+def details(st, d, b, sens=None, vols=None, betas=None):
     """A parte pesada de uma carteira num dia: {netting set: sensibilidades, exposicao e trades}."""
     agg = aggregate(load_sens(st, d, b) if sens is None else sens, vols or vols_of(st, d))
     profile, pos = defaultdict(lambda: [[], [], [], []]), defaultdict(list)
@@ -108,11 +131,14 @@ def details(st, d, b, sens=None, vols=None):
     fund, curve = defaultdict(list), ftp.today(st, d)
     for r in st.read("funding_profile", d, b):
         fund[r["netting_set"]].append([sig(r["t0"]), sig(r["need"], 9), sig(r["excess"], 9)])
+    rating = {r["netting_set"]: r["rating"] for r in st.read("netting_sets", d, b)}
+    usd = next((r["value"] for r in st.read("market", d, MARKET) if (r["kind"], r["factor"]) == ("spot", "USDBRL")), None) if betas else None
     run = st.read("runs", d, b)[0]
     limit = {r["netting_set"]: r["pfe_limit"] for r in st.read("limits", d, b)}
     return {s: {"sens": agg.get(s, {}), "exp": profile[s], "trades": pos[s], "flows": flows[s], "prof": prof[s], "stress": stress[s],
                 "fund": fund[s], "ftp": curve,
-                "limit": limit.get(s), "vols": [run["va_vols"], run["pfe_vols"]]} for s in (r["netting_set"] for r in st.read("netting_sets", d, b))}
+                "limit": limit.get(s), "vols": [run["va_vols"], run["pfe_vols"]],
+                **({"idx": bolsa.exposure(agg.get(s, {}), rating[s], betas), "usd": usd} if betas else {})} for s in rating}
 
 
 def summary(st, d, b, now):
@@ -142,18 +168,18 @@ def explain_day(st, d, b, prev, now, ex, own):
             "credit": [[s, e, sig(x / n, 4)] for (s, e), (x, n) in cred.items()]}
 
 
-def build_portfolio(st, full=True):
+def build_portfolio(st, full=True, betas=None):
     """`full` = False: sem a parte pesada, que a pagina ao vivo pede por data e carteira."""
-    data = {}
+    data, (betas, page) = {}, load_betas(betas)
     for d in st.dates:
         vols, data[d] = vols_of(st, d) if full else None, {}
         for b in st.parts[d]:
             data[d][b] = summary(st, d, b, levels(st, d, b))
             if full:
-                extra = details(st, d, b, vols=vols)
+                extra = details(st, d, b, vols=vols, betas=betas)
                 for s in data[d][b]:
                     s.update(extra[s["id"]])
-    return {**frame(st), "data": data}
+    return {**frame(st), "betas": page, "data": data}
 
 
 def build_explain(st, check):
@@ -186,7 +212,7 @@ def build_explain(st, check):
 
 
 # ---- servidor -----------------------------------------------------------------------
-def handler(db):
+def handler(db, betas=None):
     class Handler(xva_http.Handler):
         def do_GET(self):
             if not self.local():
@@ -203,7 +229,7 @@ def handler(db):
                     last = int(last)
                     with closing(connect(db)) as con:
                         if url.path == "/carteira.html":
-                            data = build_portfolio(Db(con, last), full=False)
+                            data = build_portfolio(Db(con, last), full=False, betas=betas)
                         else:
                             data = build_explain(Db(con, last and last + 1), check=False)  # mais uma: o D-1 da primeira
                     return self.page(compose(WEB / url.path[1:], {**data, "live": True, "last": last}))
@@ -213,7 +239,17 @@ def handler(db):
                         d, b = q.get("date"), q.get("book")
                         if b not in st.parts.get(d, ()):
                             return self.send(404, {"error": "sem rodada para essa data e carteira"})
-                        return self.send(200, details(st, d, b))
+                        return self.send(200, details(st, d, b, betas=load_betas(betas)[0]))
+                if url.path == "/api/bolsa":
+                    read, page = load_betas(betas)
+                    last = q.get("last", "0")
+                    if not read or not (last.isascii() and last.isdigit() and len(last) < 6):
+                        return self.send(400, {"error": (page or {}).get("error", "sem arquivo de betas, ou last invalido")})
+                    with closing(connect(db)) as con:
+                        st = Db(con, int(last))
+                        if not any(q.get("book") in x for x in st.parts.values()):
+                            return self.send(404, {"error": "carteira inexistente"})
+                        return self.send(200, index_history(st, q["book"], read))
                 self.send(404, {"error": "endereco inexistente"})
             except SystemExit as e:  # fail(): banco ausente, de outra versao ou ocupado
                 self.send(503, {"error": str(e)})
@@ -227,6 +263,7 @@ def main():
     p.add_argument("-o", "--output", help="pasta de saida dos HTMLs")
     p.add_argument("--last", type=int, default=0, help="so as ultimas N datas")
     p.add_argument("--serve", action="store_true", help="serve as telas ao vivo (pede o banco)")
+    p.add_argument("--betas", help="CSV de betas contra IBOV e S&P (bolsa.py), para a aba Bolsa. Exemplo inventado: data/betas_ilustrativo.csv")
     p.add_argument("--port", type=int, default=8750)
     p.add_argument("--open", action="store_true", help="abre no navegador")
     a = p.parse_args()
@@ -237,7 +274,7 @@ def main():
         if src.is_dir():
             fail("--serve le o banco: rode antes xva_db.py load")
         connect(src).close()
-        server = xva_http.serve(a.port, handler(src))
+        server = xva_http.serve(a.port, handler(src, a.betas))
         url = f"http://127.0.0.1:{server.server_port}/explain.html" + (f"?last={a.last}" if a.last else "")
         print(f"{url}\nCtrl+C para parar", flush=True)
         if a.open:
@@ -250,11 +287,11 @@ def main():
     out = Path(a.output) if a.output else src.resolve().parent
     if src.is_dir():
         st = Store(src, a.last)
-        explain, portfolio = build_explain(st, check=True), build_portfolio(st)
+        explain, portfolio = build_explain(st, check=True), build_portfolio(st, betas=a.betas)
     else:
         with closing(connect(src)) as con:
             st = Db(con, a.last)
-            explain, portfolio = build_explain(st, check=False), build_portfolio(st)
+            explain, portfolio = build_explain(st, check=False), build_portfolio(st, betas=a.betas)
     pages = [render(WEB / "carteira.html", portfolio, out / "carteira.html"), render(WEB / "explain.html", explain, out / "explain.html")]
     if a.open:
         for page in pages:

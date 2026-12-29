@@ -137,6 +137,41 @@ function ftp(){
       el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"FVA por netting set"),el("p",{class:"sub"},"R$. O da carteira é a soma dos netting sets"))),matrix("Netting set",[...now.map((s,i)=>({name:s.id,i})),{name:"Total",total:true}],C.map((q,k)=>({name:q.name,get:r=>r.total?T[k]:V[k][r.i][0]-V[k][r.i][1]}))))),
     el("p",{class:"note"},"Vale quando só o FTP muda. Se mudar o mercado, os trades, o CSA ou o crédito, é preciso nova rodada.")];
 }
+// Exposição indireta a IBOV e S&P: sensibilidade x beta do fator (tools/bolsa.py). Tudo em queda de 1%
+const BI={ibov:0,spx:1,ibov_junto:2,spx_junto:3},idxHist={};
+const idxFall=(rows,col,f=sv4)=>-sum(rows,([k,n,v])=>DATA.betas.rows[k+"|"+n][BI[col]]*f(v)),all4=v=>v[0]-v[1]+v[2]+v[3];
+const CHANNEL={credit:"Crédito dos clientes",own_credit:"Nosso crédito",funding:"Funding",col_spread:"Rem. do colateral",spot:"Câmbio e ativos",curve:"Juros",future:"Commodities",curve_vol:"Vols",spot_vol:"Vols"};
+const idxName=(k,f)=>k==="credit"?"Crédito "+f:k==="own_credit"?"Nosso crédito":k==="funding"?"Funding":k==="col_spread"?"Rem. do colateral":k.endsWith("vol")?"Vol "+f:k==="future"?f+" (curva futura)":k==="curve"?"Juros "+f:f;
+function bolsa(){
+  const note=(...t)=>[el("p",{class:"note",role:"alert"},...t)],B=DATA.betas;
+  if(!B)return note("Falta o arquivo de betas. Abra a tela com --betas ARQUIVO.csv. Exemplo inventado: data/betas_ilustrativo.csv.");
+  if(B.error)return note("Arquivo de betas com problema: "+B.error+".");
+  const now=chosen();if(!now.length)return note("Sem netting sets nesta data.");
+  const bad=now.filter(s=>!s.idx||s.idx.error);if(bad.length)return note(bad[0].id+": "+(bad[0].idx?bad[0].idx.error:"sem as sensibilidades")+". Nenhum número é mostrado até o arquivo ficar completo.");
+  const rows=now.flatMap(s=>s.idx.rows),E=(c,r=rows)=>idxFall(r,c),usd=now[0].usd,IB=css("--s1"),SP=css("--s2");
+  const keys=[...new Set(rows.map(r=>r[0]+"|"+r[1]))],of=k=>rows.filter(r=>r[0]+"|"+r[1]===k),size=k=>Math.abs(E("ibov",of(k)))+Math.abs(E("spx",of(k)));keys.sort((a,b)=>size(b)-size(a));
+  const ch=[...new Set(Object.values(CHANNEL))].filter(c=>rows.some(r=>CHANNEL[r[0]]===c)),inCh=c=>rows.filter(r=>CHANNEL[r[0]]===c);
+  const hedge=(c,cur)=>{const x=100*idxFall(rows,c,all4);return Math.abs(x)<1?"nenhum":(x>0?"vender ":"comprar ")+(cur==="US$"?(usd?"US$ "+compact(Math.abs(x)/usd):"R$ "+compact(Math.abs(x))):"R$ "+compact(Math.abs(x)));};
+  const isTot=state.measure==="total",beta=x=>nf(2).format(x),fit=k=>B.rows[k],r2=x=>x==null?null:nf(0).format(100*x)+"%";
+  const origins=[...new Set(keys.map(k=>fit(k)[10]))],invented=origins.some(o=>/inventad/i.test(o)),span=[...new Set(keys.map(k=>fit(k)).filter(b=>b[8]).map(b=>`${dm(b[8],1)} a ${dm(b[9],1)}, ${nf(0).format(b[7])} variações`))];
+  const histBox=el("div",{},el("p",{class:"sub"},"Calculando…")),books=inBook(),key=books.join()+"|"+DATA.last;
+  const plot=H=>{const y=c=>D.map(d=>{const v=books.map(b=>(H[b]||{})[d]).filter(Boolean).flatMap(x=>Object.entries(x).filter(([id])=>state.ns==="*"||id===state.ns).map(q=>q[1]));return!v.length||v.some(x=>!x)?null:sum(v,x=>sv4(x[c]));});
+    const a=y("ibov"),b=y("spx");histBox.replaceChildren(legend([["IBOV −1%",IB,1],["S&P −1%",SP,1]]),dateLines({dates:D,at:D.indexOf(state.date),onpick:t=>{state.date=t;draw();},series:[{name:"IBOV −1%",color:IB,y:a},{name:"S&P −1%",color:SP,y:b}]}));};
+  if(!DATA.live)plot(Object.fromEntries(books.map(b=>[b,Object.fromEntries(D.map(d=>[d,Object.fromEntries(((DATA.data[d]||{})[b]||[]).map(s=>[s.id,s.idx.error?null:Object.fromEntries(Object.keys(BI).map(c=>[c,[0,1,2,3].map(i=>idxFall(s.idx.rows,c,v=>v[i]))]))]))]))])));
+  else{idxHist[key]=idxHist[key]||Promise.all(books.map(async b=>{const r=await fetch(`/api/bolsa?book=${encodeURIComponent(b)}&last=${DATA.last}`),x=await r.json();if(!r.ok)throw new Error(x.error);return[b,x];})).then(Object.fromEntries);
+    idxHist[key].then(plot,e=>{delete idxHist[key];histBox.replaceChildren(el("p",{class:"note",role:"alert"},"Não foi possível montar o histórico: "+e.message));});}
+  return[invented?el("p",{class:"msg"},"Betas inventados, só para demonstração. Os valores não medem risco de verdade."):null,
+    el("div",{class:"tiles"},tile("Se o IBOV cair 1%",signed(E("ibov")),mName()+", R$. IBOV sozinho"),tile("Se o S&P cair 1%",signed(E("spx")),mName()+", R$. S&P sozinho"),tile("Se os dois caírem 1%",signed(E("ibov_junto")+E("spx_junto")),"não é a soma dos anteriores")),
+    el("div",{class:"grid"},
+      card("Por onde a bolsa chega ao "+(isTot?"XVA":mName()),"Queda de 1% em cada índice sozinho, R$. Positivo aumenta "+(isTot?"o XVA a deduzir":"a medida"),()=>[legend([["IBOV −1%",IB],["S&P −1%",SP]]),bars({w:1100,cats:ch,every:1,unit:"R$",series:[{name:"IBOV −1%",color:IB,y:ch.map(c=>E("ibov",inCh(c)))},{name:"S&P −1%",color:SP,y:ch.map(c=>E("spx",inCh(c)))}]})],[["Canal","IBOV −1%","S&P −1%"],ch.map(c=>[c,E("ibov",inCh(c)),E("spx",inCh(c))])],{wide:true}),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Hedge aproximado do XVA total"),el("p",{class:"sub"},"Futuro de índice que compensa a exposição, pelo valor do contrato. Use uma linha só, nunca as três"))),matrix("Com quais futuros",[{name:"Só IBOV",i:"ibov"},{name:"Só S&P",s:"spx"},{name:"Os dois juntos",i:"ibov_junto",s:"spx_junto"}],[{name:"Futuro de IBOV",plain:1,get:r=>r.i?hedge(r.i,"R$"):null},{name:"Futuro de S&P",plain:1,get:r=>r.s?hedge(r.s,"US$"):null}])),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por fator: "+mName()),el("p",{class:"sub"},"Beta: quanto o fator muda quando o índice sobe 1%. Efeito: R$ se o índice cair 1%"))),matrix("Fator",[...keys.map(k=>({name:idxName(...k.split("|")),k,r:of(k)})),{name:"Total",r:rows,total:true}],[
+        {name:"Unidade",plain:1,get:r=>r.k?B.units[r.k.split("|")[0]]:null},{name:"Beta IBOV",plain:1,get:r=>r.k?beta(fit(r.k)[0]):null},{name:"Efeito IBOV",get:r=>E("ibov",r.r)},{name:"Beta S&P",plain:1,get:r=>r.k?beta(fit(r.k)[1]):null},{name:"Efeito S&P",get:r=>E("spx",r.r)},{name:"Efeito dos dois",get:r=>E("ibov_junto",r.r)+E("spx_junto",r.r)},{name:"R² dos dois",plain:1,get:r=>r.k?r2(fit(r.k)[6]):null}])),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por netting set: "+mName()),el("p",{class:"sub"},"R$ para queda de 1%"))),matrix("Netting set",[...now.map(s=>({name:s.id,s,r:s.idx.rows})),{name:"Total",r:rows,total:true}],[{name:"Rating",plain:1,get:r=>r.s?r.s.rating:null},{name:"IBOV −1%",get:r=>E("ibov",r.r)},{name:"S&P −1%",get:r=>E("spx",r.r)},{name:"Os dois −1%",get:r=>E("ibov_junto",r.r)+E("spx_junto",r.r)}])),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por medida"),el("p",{class:"sub"},"R$ para queda de 1%. Total = CVA − DVA + FVA + ColVA"))),matrix("Medida",[...M.map((q,i)=>({name:q[1],f:v=>v[i]})),{name:"Total",f:all4,total:true}],[{name:"IBOV −1%",get:r=>idxFall(rows,"ibov",r.f)},{name:"S&P −1%",get:r=>idxFall(rows,"spx",r.f)},{name:"Os dois −1%",get:r=>idxFall(rows,"ibov_junto",r.f)+idxFall(rows,"spx_junto",r.f)}])),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"No tempo: "+mName()),el("p",{class:"sub"},"R$ para queda de 1%, com os betas de hoje em todas as datas. Clique num ponto para ir à data"))),histBox)),
+    el("p",{class:"note"},"É uma estimativa: supõe que os fatores andem com a bolsa como no período dos betas e que o XVA responda em linha reta. Serve para variações pequenas; não multiplique para uma queda de 20%. IBOV e S&P andam juntos, por isso os dois primeiros números não se somam. "+(span.length?"Período: "+span.join("; ")+". ":"")+"Origem dos betas: "+origins.join("; ")+".")];
+}
 function tempo(){
   const Q=chosen().flatMap(s=>(s.prof||[]).map(p=>({t:p[0],e:p[1],x:sv4(p.slice(2))})));if(!Q.length)return oldRun();
   const end=Math.max(...Q.map(q=>q.e)),total=sum(Q,q=>q.x),Y=Array.from({length:Math.ceil(end-1e-6)},(_,i)=>i),by=Y.map(i=>sum(Q.filter(q=>Math.floor(q.t+1e-6)===i),q=>q.x)),name=i=>`ano ${i+1}`;
@@ -150,7 +185,7 @@ function posicoes(){
   const now=chosen(),p=prev(),old=new Set(p?sets(p).flatMap(s=>s.trades.map(t=>t[0])):[]);
   return[card("Posições","Trades vivos em "+dm(state.date,1),null,[["Trade","Netting set","Produto","Notional","Prazo (anos)","Entrou hoje"],now.flatMap(s=>s.trades.map(t=>[t[0],s.id,t[1],compact(t[2]),nf(2).format(t[3]),p&&!old.has(t[0])?"sim":""]))],{wide:true})];
 }
-const tabs=[["geral","Visão geral",geral],["sens","Sensibilidades",sens],["exposicao","Exposição e limites",exposicao],["fluxos","Fluxos",fluxos],["estresse","Estresse",estresse],["ftp","FTP",ftp],["tempo","No tempo",tempo],["posicoes","Posições",posicoes]];
+const tabs=[["geral","Visão geral",geral],["sens","Sensibilidades",sens],["exposicao","Exposição e limites",exposicao],["fluxos","Fluxos",fluxos],["estresse","Estresse",estresse],["bolsa","Bolsa",bolsa],["ftp","FTP",ftp],["tempo","No tempo",tempo],["posicoes","Posições",posicoes]];
 // Ao vivo, sensibilidades, exposição e trades vêm por data e carteira, quando a tela precisa deles
 let failed="";
 function missing(){
