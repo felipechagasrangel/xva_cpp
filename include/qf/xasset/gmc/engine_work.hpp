@@ -45,6 +45,8 @@ struct GenericEngine::Work {
     std::vector<T> peak;                  // [lookback][nó]: ln do máximo (ou mínimo) até o nó
     std::vector<std::uint32_t> peak_at;   // idem: nó em que termina o passo do extremo. 0: o câmbio de hoje; kNone: o já observado
     std::vector<double> lnU;              // [ativo, mínimo ou máximo][passo]: ln do uniforme que sorteia o extremo dentro do passo
+    std::vector<Vec> here;                // [conta de derivadas]: valor da data corrente em cada medida
+    std::vector<Vec> by_set;              // só com path_values_by_set: as medidas do cenário em cada netting set
     std::vector<double> dvar;             // scatter_asian: derivadas da variância na vol de cada faixa
     const TapeVol* tv = nullptr;
 };
@@ -54,7 +56,7 @@ struct GenericEngine::VegaPath {
     explicit VegaPath(const GenericEngine& e)
         : lnP(e.slots_.size()), lnB(e.nodes_.size()), lnS(e.mkt_.scalars.size() * e.nodes_.size()),
           f(e.mkt_.curves.size() * e.Mact_), sumS(e.mkt_.scalars.size()), lnBp(e.proj_.size() * e.nodes_.size()),
-          sumBp(e.proj_.size()), lnR(e.floats_.size()) {}
+          sumBp(e.proj_.size()), lnR(e.floats_.size()), hot(e.mkt_.curves.size()), bonds(e.mkt_.curves.size()) {}
     std::vector<Vec> lnP;  // por título, só da data corrente
     std::vector<Vec> lnB;  // por nó
     std::vector<Vec> lnS;  // [ativo][nó]
@@ -62,6 +64,8 @@ struct GenericEngine::VegaPath {
     std::vector<Vec> sumS;
     std::vector<Vec> lnBp, sumBp;  // contas de projeção
     std::vector<Vec> lnR;          // taxas Term: esperam aqui até a passada voltar ao nó do fixing
+    std::vector<char> hot;         // [curva-base]: f tem algo. Os zeros não precisam ser levados para trás
+    std::vector<char> bonds;       // [curva]: lnP tem algo na data corrente
     Vec sumB{};
 };
 
@@ -71,9 +75,9 @@ struct GenericEngine::PathAdjoint {
         : wV(e.expo_.size() * e.sets_.size()), wF(e.expo_.size() * e.n_fund_),
           wC(e.expo_.size() * e.groups_.size()), slope(wC.size()), carry(wC.size()), wLag(wC.size()),
           slope0(e.groups_.size()), wInit(e.groups_.size()), jump(wC.size()), jump0(e.groups_.size()) {
-        if (e.cfg_.vega) vega = std::make_unique<VegaPath>(e);
+        for (std::size_t s = 0; e.cfg_.vega && s < e.n_grads(); ++s) vega.emplace_back(e);
     }
-    std::unique_ptr<VegaPath> vega;
+    std::vector<VegaPath> vega;       // por conta de derivadas (grad_of). Vazio sem vega
     std::vector<Vec> wV;              // [exposição][netting set]: peso de V via E (CVA e DVA)
     std::vector<double> wF;           // [exposição][funding]: d FVA / d F
     std::vector<Vec> wC;              // [exposição][grupo]: peso DIRETO do saldo C_g em cada medida
@@ -104,41 +108,45 @@ struct GenericEngine::PathAdjoint {
     }
 };
 
+// Híbrido: adjuntos que esperam o fim da rodada para virar derivada do mercado
+struct GenericEngine::Grad {
+    Grad() = default;
+    explicit Grad(const GenericEngine& e)
+        : G(e.mkt_.curves.size() * e.nodes_.size()), X(e.mkt_.scalars.size()), edge(e.edge_.size()) {
+        if (!e.cfg_.vega) return;
+        vol.resize(e.n_vol_), mu.resize(e.n_mu_), sig.resize(e.sg_.size()), conv.resize(e.n_conv_);
+    }
+    std::vector<Vec> G, X;   // de G_c(nó) e de ln S0
+    std::vector<Vec> edge;   // da fronteira de exercício
+    std::vector<Vec> vol, mu, sig, conv;  // vega: s[c][k][d], mu[c][faixa][d], vol do ativo por faixa, K por fluxo e nó
+    static void sum(std::vector<Vec>& a, const std::vector<Vec>& b) {
+        if (a.size() < b.size()) a.resize(b.size(), Vec{});
+        for (std::size_t i = 0; i < b.size(); ++i)
+            for (std::size_t m = 0; m < kMeasures; ++m) a[i][m] += b[i][m];
+    }
+    void add(const Grad& o) {
+        sum(G, o.G), sum(X, o.X), sum(edge, o.edge), sum(vol, o.vol), sum(mu, o.mu), sum(sig, o.sig), sum(conv, o.conv);
+    }
+};
+
 struct GenericEngine::Acc {
     Acc(const GenericEngine& e, SensMode m)
         : epe(e.expo_.size() * e.sets_.size()), ene(epe.size()), rec(epe.size()), post(epe.size()),
           epeF(e.expo_.size() * e.n_fund_), eneF(epeF.size()) {
-        if (m == SensMode::Hybrid) {
-            G.assign(e.mkt_.curves.size() * e.nodes_.size(), Vec{});
-            X.assign(e.mkt_.scalars.size(), Vec{});
-            edge.assign(e.edge_.size(), Vec{});
-            if (e.cfg_.vega) {
-                vol.assign(e.n_vol_, Vec{});
-                mu.assign(e.n_mu_, Vec{});
-                sig.assign(e.sg_.size(), Vec{});
-                conv.assign(e.n_conv_, Vec{});
-            }
-        }
+        for (std::size_t k = 0; m == SensMode::Hybrid && k < e.n_grads(); ++k) grad.emplace_back(e);
     }
     std::vector<double> epe, ene, rec, post, epeF, eneF;
-    std::vector<Vec> G, X;   // híbrido: adjuntos de G_c(nó) e de ln S0
-    std::vector<Vec> edge;   // idem, da fronteira de exercício
+    std::vector<Grad> grad;  // por conta de derivadas (grad_of)
     std::vector<Vec> tape;   // fita: adjuntos dos nós antes da marca
-    std::vector<Vec> vol, mu, sig, conv;  // vega: s[c][k][d], mu[c][faixa][d], vol do ativo por faixa, K por fluxo e nó
     Vec m1{}, m2{};
     void add(const Acc& o) {
         auto sum = [](std::vector<double>& a, const std::vector<double>& b) {
             for (std::size_t i = 0; i < a.size(); ++i) a[i] += b[i];
         };
-        auto sumv = [](std::vector<Vec>& a, const std::vector<Vec>& b) {
-            if (a.size() < b.size()) a.resize(b.size(), Vec{});
-            for (std::size_t i = 0; i < b.size(); ++i)
-                for (std::size_t m = 0; m < kMeasures; ++m) a[i][m] += b[i][m];
-        };
         sum(epe, o.epe), sum(ene, o.ene), sum(rec, o.rec), sum(post, o.post);
         sum(epeF, o.epeF), sum(eneF, o.eneF);
-        sumv(G, o.G), sumv(X, o.X), sumv(edge, o.edge), sumv(tape, o.tape);
-        sumv(vol, o.vol), sumv(mu, o.mu), sumv(sig, o.sig), sumv(conv, o.conv);
+        Grad::sum(tape, o.tape);
+        for (std::size_t k = 0; k < grad.size(); ++k) grad[k].add(o.grad[k]);
         for (std::size_t m = 0; m < kMeasures; ++m) m1[m] += o.m1[m], m2[m] += o.m2[m];
     }
 };

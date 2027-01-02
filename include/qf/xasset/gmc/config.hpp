@@ -80,6 +80,8 @@ struct GenericConfig {
     std::size_t batch = 32;         // sorteios por lote: só afeta a divisão do trabalho entre threads
     bool pfe = true;
     double pfe_quantile = 0.95;
+    bool pfe_grid = false;          // PFE em todas as datas de exposição da grade, e não só nas mensais (GenericResult::t_pfe)
+    bool path_exposures = false;    // guarda a exposição do PFE de cada cenário nas datas mensais (NettingSetResult::exposure)
     // Largura w da faixa de suavização do MTA, como fração do MTA (ver MtaMethod). 0 = regra
     // contratual exata e derivada pathwise pura. O rounding continua um degrau, sem tratamento
     // (ver groups_with_rounding()).
@@ -105,6 +107,8 @@ struct GenericConfig {
     bool fixing_lag = true;
     CapitalTerms capital;            // KVA. Não entra em GenericResult::total()
     bool path_values = false;        // guarda os VAs de cada cenário em GenericResult::paths (para percentis)
+    bool path_values_by_set = false; // idem, separados por netting set, em NettingSetResult::paths. Pede FundingScope::NettingSet
+    bool gradients_by_set = false;   // híbrido: deltas e vegas também por netting set, em GenericResult::by_set. Pede FundingScope::NettingSet
     std::vector<std::size_t> trace;  // cenários a registrar durante run() (depuração)
 };
 

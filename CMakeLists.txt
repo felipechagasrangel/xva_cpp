@@ -122,9 +122,16 @@ target_link_libraries(tests_csa PRIVATE aadmc)
 xva_apply_flags(tests_csa)
 add_test(NAME csa COMMAND tests_csa)
 
+# Derivadas por netting set, com varios na mesma simulacao
+add_executable(tests_gradients_by_set tests/test_gradients_by_set.cpp)
+target_link_libraries(tests_gradients_by_set PRIVATE aadmc)
+xva_apply_flags(tests_gradients_by_set)
+add_test(NAME gradients_by_set COMMAND tests_gradients_by_set ${CMAKE_SOURCE_DIR}/data/carteira_exemplo)
+
 # Carteira de verdade: pasta de CSVs -> conferencia, calculo e comparacao (docs/integracao/)
 add_app(calcular_carteira)
 add_app(comparar_referencia)
+add_app(agrupar_carteira)
 
 # Commodity em dolar liquidada em reais (docs/conceitos/commodities.md)
 add_executable(tests_commodity tests/test_commodity.cpp)
@@ -282,7 +289,10 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME vol_sofr COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_vol_sofr.py ${CMAKE_BINARY_DIR}/vol_sofr)
     # Pasta da carteira: contas independentes, validador, comparador, adapter de exemplo e lote
     add_test(NAME carteira COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_carteira.py
-             $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> ${CMAKE_BINARY_DIR}/carteira)
+             $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> $<TARGET_FILE:agrupar_carteira> ${CMAKE_BINARY_DIR}/carteira)
+    # A mesma carteira em varios jobs, e varios netting sets num Monte Carlo so
+    add_test(NAME carteira_jobs COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_carteira.py
+             $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> $<TARGET_FILE:agrupar_carteira> ${CMAKE_BINARY_DIR}/carteira_jobs --jobs)
     # Memoria de calculo em Excel de um netting set
     add_test(NAME memoria COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_memoria.py
              $<TARGET_FILE:demo_carteiras> $<TARGET_FILE:demo_memoria> ${CMAKE_BINARY_DIR}/memoria)

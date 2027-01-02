@@ -133,7 +133,7 @@ inline void load_case(Case& c, const std::string& folder, std::vector<TradeValue
     if (!std::filesystem::is_directory(folder)) return c.issues.error(folder, 0, "a pasta nao existe");
     static const std::set<std::string> known{"rodada.csv", "feriados.csv", "curvas.csv", "ativos.csv", "vols_curvas.csv", "vols_ativos.csv", "correlacoes.csv", "vols_curvas_pfe.csv",
         "vols_ativos_pfe.csv", "correlacoes_pfe.csv", "moedas.csv", "commodities.csv", "cds.csv", "smile.csv", "fixings.csv", "credito.csv", "funding.csv", "netting_sets.csv", "trades.csv",
-        "pernas.csv", "fluxos.csv", "medias.csv", "extinguishers.csv", "margem_inicial.csv", "referencia.csv", "referencia_perfis.csv"};
+        "pernas.csv", "fluxos.csv", "medias.csv", "extinguishers.csv", "margem_inicial.csv", "referencia.csv", "referencia_perfis.csv", "referencia_perfis_carteira.csv"};
     for (const auto& f : std::filesystem::directory_iterator(folder))
         if (f.path().extension() == ".csv" && !known.count(f.path().filename().string())) c.issues.warn(f.path().filename().string(), 0, "arquivo que o formato nao conhece: foi ignorado");
     if (!read_market_side(c)) return c.issues.warn("trades.csv", 0, "nao foi lido: conserte primeiro os erros da rodada e do mercado");

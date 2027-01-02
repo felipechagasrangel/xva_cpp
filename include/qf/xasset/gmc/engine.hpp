@@ -103,6 +103,7 @@ private:
     struct Work;
     struct VegaPath;
     struct PathAdjoint;
+    struct Grad;
     struct Acc;
     struct TapeInputs;
     struct TapeRunner;
@@ -113,6 +114,9 @@ private:
     State from_nodes(const std::vector<Vec>& G, const std::vector<Vec>& X, std::size_t m, const State& s0,
                      double scale) const;
     State from_tape(const std::vector<Vec>& adj, std::size_t m, const State& s0, double scale, VolState* vega) const;
+    std::size_t n_grads() const { return cfg_.gradients_by_set ? book_.size() : 1; }
+    std::size_t grad_of(std::size_t world) const { return cfg_.gradients_by_set ? worlds_[world].book : 0; }
+    void gradients(const Grad& a, const State& s0, std::array<State*, 4> grads, std::array<VolState*, 4> vegas) const;
     void finish(GenericResult& r, const Acc& a, SensMode mode, const State& s0, std::size_t draws,
                 std::vector<float>& pfe) const;
 
@@ -135,6 +139,10 @@ private:
     void validate_market();
     void validate_credit();
     static int to_day(double t, const std::string& what);
+public:
+    static int last_day(const GenericTrade& t);           // dia útil do último pagamento
+    static int horizon(const GenericNettingSet& s);       // fim da grade do netting set, se ele rodasse sozinho: um fim de mês
+private:
     void compile_dates_and_groups();
     void compile_factors();
     std::uint32_t proj_of(std::size_t c);
@@ -237,7 +245,7 @@ private:
     T caplet_value(const Work<T>& w, const FloatFlow& f, std::uint32_t j, std::size_t i) const;
     template <class T>
     T price(Work<T>& w, std::size_t k, std::size_t i) const;
-    void scatter(Work<double>& w, std::size_t k, std::size_t i, const Vec& wt, Acc& A, VegaPath* vp = nullptr) const;
+    void scatter(Work<double>& w, std::size_t k, std::size_t i, const Vec& wt, Grad& A, VegaPath* vp = nullptr) const;
     bool needed(std::size_t k, std::size_t i) const;
 
     // ---- engine_asian.hpp ----
@@ -336,9 +344,9 @@ private:
 
     // ---- engine_adjoint.hpp ----
     // Passada 2 do híbrido: o mesmo caminho, com o peso de cada V_k(t_i)
-    bool scatter_date(Work<double>& w, const PathAdjoint& pa, std::size_t i, Acc& A) const;
-    void scatter_path(Work<double>& w, const PathAdjoint& pa, Acc& A) const;
-    void scatter_path_back(Work<double>& w, const PathAdjoint& pa, Acc& A) const;
+    bool scatter_date(Work<double>& w, PathAdjoint& pa, std::size_t i, Acc& A) const;
+    void scatter_path(Work<double>& w, PathAdjoint& pa, Acc& A) const;
+    void scatter_path_back(Work<double>& w, PathAdjoint& pa, Acc& A) const;
     void bonds_to_buckets(VegaPath& p, std::size_t i) const;
 
     // ---- dados ----
@@ -357,7 +365,8 @@ private:
     std::vector<int> nodes_;                   // dia de cada nó
     std::vector<std::uint32_t> node_of_day_, expo_, expo_of_node_;
     std::vector<double> t_;                    // datas de exposição + fim
-    std::size_t Mact_ = 0, n_pfe_ = 0, ring_ = 1;
+    std::size_t Mact_ = 0, ring_ = 1;
+    std::vector<std::uint32_t> pfe_node_, pfe_row_;  // datas do PFE: linha -> nó, e nó -> linha (kNone: não é data de PFE)
     // fatores
     std::size_t num_ = 0, n_active_ = 0, n_draw_ = 0;
     std::vector<bool> curve_on_, scalar_on_;

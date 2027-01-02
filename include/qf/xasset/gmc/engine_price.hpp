@@ -165,7 +165,7 @@ T GenericEngine::price(Work<T>& w, std::size_t k, std::size_t i) const {
 }
 
 // Adjunto escrito à mão do kernel: soma wt[medida] dV nos vetores G (por curva e nó) e ln S0
-inline void GenericEngine::scatter(Work<double>& w, std::size_t k, std::size_t i, const Vec& wt, Acc& A, VegaPath* vp) const {
+inline void GenericEngine::scatter(Work<double>& w, std::size_t k, std::size_t i, const Vec& wt, Grad& A, VegaPath* vp) const {
     const std::size_t N = nodes_.size();
     auto dG = [&](std::size_t c, std::size_t n, double v) {
         Vec& a = A.G[c * N + n];
@@ -174,7 +174,7 @@ inline void GenericEngine::scatter(Work<double>& w, std::size_t k, std::size_t i
     auto dlnP = [&](std::uint32_t s, double v) {  // d ln P(t_i,T) = dG(i) - dG(T)
         dG(slots_[s].curve, i, v);
         dG(slots_[s].curve, slots_[s].node, -v);
-        if (vp) axpy4(vp->lnP[s], wt, v);
+        if (vp) axpy4(vp->lnP[s], wt, v), vp->bonds[slots_[s].curve] = 1;
     };
     auto dlnB = [&](std::size_t n, double v) {
         dG(num_, n, v);

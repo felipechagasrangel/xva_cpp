@@ -3,6 +3,7 @@
 //
 //   referencia.csv          nivel,id,medida,valor[,erro_padrao]     as mesmas chaves de resultado.csv
 //   referencia_perfis.csv   netting_set,data,medida,valor           medida: epe, ene, pfe
+//   referencia_perfis_carteira.csv   nivel,id,data,medida,valor     nivel: carteira, total
 //
 // QUANDO DUAS CONTAS SÃO IGUAIS
 //   mtm        não tem ruído de Monte Carlo: |diferença| <= tolerância em bp do notional do trade (ou soma, no netting set)
@@ -42,9 +43,55 @@ inline std::string guess(double value, double reference) {
     return "";
 }
 
+// Perfis dos netting sets ou, com `books`, das carteiras e do total
+inline void compare_profiles(Comparison& o, const std::string& result, const std::string& reference, bool books, const Tolerances& tol, Issues& issues) {
+    const std::string file = books ? "perfis_carteira.csv" : "perfis.csv";
+    const std::vector<std::string> columns = books ? std::vector<std::string>{"nivel", "id", "data", "medida", "valor"} : std::vector<std::string>{"netting_set", "data", "medida", "valor"};
+    auto key = [&](const Row& r) { return (books ? r.one_of("nivel", {"carteira", "total"}) + " " + r.need("id") : r.need("netting_set")) + "|" + r.one_of("medida", {"epe", "ene", "pfe"}); };
+    Table pa, pb;
+    read_table(pb, reference, "referencia_" + file, columns, {}, false, issues);
+    if (!pb.present) return;
+    read_table(pa, result, file, columns, {}, false, issues);
+    if (!pa.present) {
+        issues.warn(pb.file, 0, "nao foi comparado: esta rodada nao calculou os perfis");
+        return;
+    }
+    if (issues.errors()) return;
+    std::map<std::string, std::map<long, double>> x, y;
+    for (const Row& r : pa.rows) x[key(r)][r.day("data")] = r.number("valor");
+    for (const Row& r : pb.rows)
+        issues.guard(pb.file, r.line, [&] { y[key(r)][r.day("data")] = r.number("valor"); });
+    for (const auto& [k, ref] : y) {  // a pior data de cada perfil. Datas que não são as nossas: reta entre as vizinhas
+        Difference d;
+        d.level = books ? "perfil_carteira" : "perfil", d.id = k.substr(0, k.find('|')), d.measure = k.substr(k.find('|') + 1);
+        const auto it = x.find(k);
+        if (it == x.end()) {
+            d.status = "falta_aqui";
+            o.rows.push_back(std::move(d));
+            continue;
+        }
+        const auto& own = it->second;
+        double top = 0.0, worst = -1.0;
+        for (const auto& [day, v] : ref) top = std::max(top, std::fabs(v));
+        for (const auto& [day, v] : ref) {
+            const auto hi = own.lower_bound(day);
+            if (hi == own.end() || (hi == own.begin() && hi->first != day)) continue;  // fora do nosso perfil
+            const double mine = hi->first == day ? hi->second : [&] {
+                const auto lo = std::prev(hi);
+                return lo->second + (hi->second - lo->second) * static_cast<double>(day - lo->first) / static_cast<double>(hi->first - lo->first);
+            }();
+            if (std::fabs(mine - v) > worst) worst = std::fabs(mine - v), d.value = mine, d.reference = v, d.group = iso(day);
+        }
+        d.limit = 0.01 * tol.profile_pct * top;
+        d.status = worst < 0.0 ? "falta_aqui" : worst <= d.limit ? "ok" : "fora";
+        if (d.status == "fora") d.hint = guess(d.value, d.reference);
+        o.rows.push_back(std::move(d));
+    }
+}
+
 inline Comparison compare(const std::string& result, const std::string& reference, const Tolerances& tol, Issues& issues) {
     Comparison o;
-    Table a, b, pa, pb;
+    Table a, b;
     read_table(a, result, "resultado.csv", {"nivel", "id", "grupo", "medida", "valor", "erro_padrao", "notional_brl"}, {}, true, issues);
     read_table(b, reference, "referencia.csv", {"nivel", "id", "medida", "valor"}, {"erro_padrao"}, true, issues);
     if (issues.errors()) return o;
@@ -82,44 +129,8 @@ inline Comparison compare(const std::string& result, const std::string& referenc
             o.rows.push_back({r.text("nivel"), r.text("id"), r.text("grupo"), r.text("medida"), r.number("valor"), 0.0, 0.0, r.number("notional_brl"), "sem_referencia", ""});
     if (skipped) issues.warn(b.file, 0, std::to_string(skipped) + " linhas de netting set, carteira ou total nao foram comparadas: esta rodada so calculou o MtM dos trades");
 
-    read_table(pb, reference, "referencia_perfis.csv", {"netting_set", "data", "medida", "valor"}, {}, false, issues);
-    if (!pb.present) return o;
-    read_table(pa, result, "perfis.csv", {"netting_set", "data", "medida", "valor"}, {}, false, issues);
-    if (!pa.present) {
-        issues.warn(pb.file, 0, "nao foi comparado: esta rodada nao calculou os perfis");
-        return o;
-    }
-    if (issues.errors()) return o;
-    std::map<std::string, std::map<long, double>> x, y;
-    for (const Row& r : pa.rows) x[r.need("netting_set") + "|" + r.need("medida")][r.day("data")] = r.number("valor");
-    for (const Row& r : pb.rows)
-        issues.guard(pb.file, r.line, [&] { y[r.need("netting_set") + "|" + r.one_of("medida", {"epe", "ene", "pfe"})][r.day("data")] = r.number("valor"); });
-    for (const auto& [k, ref] : y) {  // a pior data de cada perfil. Datas que não são as nossas: reta entre as vizinhas
-        Difference d;
-        d.level = "perfil", d.id = k.substr(0, k.find('|')), d.measure = k.substr(k.find('|') + 1);
-        const auto it = x.find(k);
-        if (it == x.end()) {
-            d.status = "falta_aqui";
-            o.rows.push_back(std::move(d));
-            continue;
-        }
-        const auto& own = it->second;
-        double top = 0.0, worst = -1.0;
-        for (const auto& [day, v] : ref) top = std::max(top, std::fabs(v));
-        for (const auto& [day, v] : ref) {
-            const auto hi = own.lower_bound(day);
-            if (hi == own.end() || (hi == own.begin() && hi->first != day)) continue;  // fora do nosso perfil
-            const double mine = hi->first == day ? hi->second : [&] {
-                const auto lo = std::prev(hi);
-                return lo->second + (hi->second - lo->second) * static_cast<double>(day - lo->first) / static_cast<double>(hi->first - lo->first);
-            }();
-            if (std::fabs(mine - v) > worst) worst = std::fabs(mine - v), d.value = mine, d.reference = v, d.group = iso(day);
-        }
-        d.limit = 0.01 * tol.profile_pct * top;
-        d.status = worst < 0.0 ? "falta_aqui" : worst <= d.limit ? "ok" : "fora";
-        if (d.status == "fora") d.hint = guess(d.value, d.reference);
-        o.rows.push_back(std::move(d));
-    }
+    compare_profiles(o, result, reference, false, tol, issues);
+    compare_profiles(o, result, reference, true, tol, issues);
     return o;
 }
 

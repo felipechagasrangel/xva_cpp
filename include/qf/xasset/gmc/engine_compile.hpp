@@ -21,6 +21,7 @@ inline void GenericEngine::validate_market() {
     if (cfg_.n_paths == 0 || cfg_.batch == 0) throw std::invalid_argument("GenericConfig: n_paths e batch > 0");
     if (!(cfg_.mta_smooth >= 0.0 && cfg_.mta_smooth <= 1.0))
         throw std::invalid_argument("GenericConfig: mta_smooth entre 0 e 1");
+    if (cfg_.path_values_by_set && cfg_.funding != FundingScope::NettingSet) throw std::invalid_argument("GenericConfig: path_values_by_set pede FundingScope::NettingSet");
     if (cfg_.antithetic && cfg_.n_paths % 2) throw std::invalid_argument("GenericConfig: antithetic pede n_paths par");
     for (std::size_t s : cfg_.trace)
         if (s >= cfg_.n_paths) throw std::invalid_argument("GenericConfig: trace alem de n_paths");
@@ -127,21 +128,28 @@ inline int GenericEngine::to_day(double t, const std::string& what) {
     return i;
 }
 
+inline int GenericEngine::last_day(const GenericTrade& t) {
+    int m = 0;
+    for (const auto& f : t.flows) m = std::max(m, to_day(f.t_pay, t.id));
+    for (const auto& l : t.cdi)
+        for (double d : l.pay_dates) m = std::max(m, to_day(d, t.id));
+    for (const auto& l : t.floats)
+        for (double d : l.pay_dates) m = std::max(m, to_day(d, t.id));
+    return m;
+}
+inline int GenericEngine::horizon(const GenericNettingSet& s) {
+    int last = 0;
+    for (const auto& t : s.trades) {
+        const int m = last_day(t);
+        if (m <= 0) throw std::invalid_argument("Trade " + t.id + ": vencido");
+        last = std::max(last, m);
+    }
+    return (last + kDaysPerBucket - 1) / kDaysPerBucket * kDaysPerBucket;
+}
+
 inline void GenericEngine::compile_dates_and_groups() {
     int last = 0;
-    for (const auto& ns : sets_) {
-        for (const auto& t : ns.trades) {
-            int m = 0;
-            for (const auto& f : t.flows) m = std::max(m, to_day(f.t_pay, t.id));
-            for (const auto& l : t.cdi)
-                for (double d : l.pay_dates) m = std::max(m, to_day(d, t.id));
-            for (const auto& l : t.floats)
-                for (double d : l.pay_dates) m = std::max(m, to_day(d, t.id));
-            if (m <= 0) throw std::invalid_argument("Trade " + t.id + ": vencido");
-            last = std::max(last, m);
-        }
-    }
-    last = (last + kDaysPerBucket - 1) / kDaysPerBucket * kDaysPerBucket;
+    for (const auto& ns : sets_) last = std::max(last, horizon(ns));
     const int step = grid_step(cfg_.grid);
     std::set<int> days{last}, expo;
     for (int by : {step, kDaysPerBucket})
@@ -215,8 +223,10 @@ inline void GenericEngine::compile_dates_and_groups() {
         expo_of_node_[node_of_day_[d]] = static_cast<std::uint32_t>(expo_.size());
         expo_.push_back(node_of_day_[d]);
     }
-    n_pfe_ = static_cast<std::size_t>(last / kDaysPerBucket);
-    Mact_ = n_pfe_;
+    pfe_node_.clear(), pfe_row_.assign(nodes_.size(), kNone);
+    for (std::uint32_t n : expo_)
+        if (cfg_.pfe_grid || nodes_[n] % kDaysPerBucket == 0) pfe_row_[n] = static_cast<std::uint32_t>(pfe_node_.size()), pfe_node_.push_back(n);
+    Mact_ = static_cast<std::size_t>(last / kDaysPerBucket);
 }
 
 // As chamadas de margem de cada grupo. Precisa do vencimento de cada trade (compile_trades)

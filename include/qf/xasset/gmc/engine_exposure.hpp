@@ -53,6 +53,12 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
     const std::size_t N = sets_.size(), G = groups_.size(), K = trades_.size(), U = n_fund_;
     std::array<T, kMeasures> xva{};
     std::vector<T> fund(U);
+    if (cfg_.path_values_by_set) w.by_set.assign(book_.size(), {});
+    // Soma na medida m e, se pedido, na conta do netting set (o mundo n pertence a um)
+    auto give = [&](std::size_t n, std::size_t m, const T& x) {
+        xva[m] += x;
+        if (cfg_.path_values_by_set) w.by_set[worlds_[n].book][m] += value_of(x);
+    };
     // o termo de fronteira só existe no gradiente: sem ele, nada a guardar
     const bool boundary = boundary_on() && (pa || std::is_same_v<T, aad::Number>);
     if (boundary) {
@@ -94,7 +100,7 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
         if (e == kNone) continue;
         const T D = aad::exp(-w.lnB[i]);
         const double dv = value_of(D);
-        Vec here{};  // valor desta data em cada medida: d/dlnB = -valor
+        w.here.assign(n_grads(), Vec{});  // valor desta data em cada medida: d/dlnB = -valor
         // `raw`: o valor do mundo n sem o peso dele. A derivada do peso vai para a hazard acumulada: d ln S = -d G
         auto weigh = [&](std::size_t n, const Vec& raw) {
             if (!pa || !acc || worlds_[n].paths.empty()) return;
@@ -102,8 +108,8 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
             path_weight(w, n, e, i, &dq);
             for (std::size_t p = 0; p < worlds_[n].paths.size(); ++p) {
                 const auto& q = worlds_[n].paths[p];
-                axpy4(acc->G[q.curve * nodes_.size() + i], raw, -dq[p]);
-                if (pa->vega) axpy4(pa->vega->lnBp[q.proj * nodes_.size() + i], raw, -dq[p]);
+                axpy4(acc->grad[grad_of(n)].G[q.curve * nodes_.size() + i], raw, -dq[p]);
+                if (cfg_.vega) axpy4(pa->vega[grad_of(n)].lnBp[q.proj * nodes_.size() + i], raw, -dq[p]);
             }
         };
         std::fill(fund.begin(), fund.end(), T(0.0));
@@ -115,6 +121,7 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
         std::size_t g = 0;
         for (std::size_t n = 0; n < N; ++n) {
             const std::size_t en = e * N + n;
+            Vec& here = w.here[grad_of(n)];
             const bool weighted = !worlds_[n].paths.empty();
             if (weighted) w.weight[n] = path_weight(w, n, e, i);
             const T Dn = weighted ? T(D * w.weight[n]) : D;
@@ -134,15 +141,15 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
                 E -= C;
                 if (fund_slope(groups_[g], c) != 0.0) F -= C;
                 if (c != 0.0 && s != 0.0) {  // C > 0: custo s_rec C;  C < 0: ganho -s_post |C|
-                    xva[kCol] += Dn * C * s;
+                    give(n, kCol, Dn * C * s);
                     here[kCol] += dn * c * s, raw[kCol] += dv * c * s;
                 }
                 if (acc) (c > 0.0 ? acc->rec : acc->post)[en] += dn * std::fabs(c);
             }
             fund[fund_set(n)] += F;
             const double ev = value_of(E), pos = std::max(ev, 0.0), neg = std::max(-ev, 0.0);
-            if (ev > 0.0) xva[kCva] += Dn * E * wt_.cva[en];
-            if (ev < 0.0 && wt_.dva[en] != 0.0) xva[kDva] -= Dn * E * wt_.dva[en];
+            if (ev > 0.0) give(n, kCva, Dn * E * wt_.cva[en]);
+            if (ev < 0.0 && wt_.dva[en] != 0.0) give(n, kDva, -(Dn * E * wt_.dva[en]));
             here[kCva] += dn * pos * wt_.cva[en], raw[kCva] = dv * pos * wt_.cva[en];
             here[kDva] += dn * neg * wt_.dva[en], raw[kDva] = dv * neg * wt_.dva[en];
             if (weighted) weigh(n, raw);
@@ -156,8 +163,8 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
                 acc->epe[en] += dn * pos;
                 acc->ene[en] += dn * neg;
             }
-            if (pfe && nodes_[i] % kDaysPerBucket == 0)
-                pfe[(n * n_pfe_ + static_cast<std::size_t>(nodes_[i] / kDaysPerBucket)) * cfg_.n_paths + scenario] =
+            if (pfe && pfe_row_[i] != kNone)
+                pfe[(n * pfe_node_.size() + pfe_row_[i]) * cfg_.n_paths + scenario] =
                     static_cast<float>(pos);
             if (dump) {
                 dump->mtm[en] = value_of(V);
@@ -168,8 +175,8 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
             const double f = value_of(fund[u]), s = f > 0.0 ? wt_.borrow[e * U + u] : wt_.lend[e * U + u];
             const bool weighted = cfg_.funding == FundingScope::NettingSet && !worlds_[u].paths.empty();
             const double dn = weighted ? dv * value_of(w.weight[u]) : dv;
-            xva[kFva] += (weighted ? T(D * w.weight[u]) : D) * fund[u] * s;  // F > 0: custo s_b F;  F < 0: benefício -s_l |F|
-            here[kFva] += dn * f * s;
+            give(u, kFva, (weighted ? T(D * w.weight[u]) : D) * fund[u] * s);  // F > 0: custo s_b F;  F < 0: benefício -s_l |F|
+            w.here[cfg_.gradients_by_set ? grad_of(u) : 0][kFva] += dn * f * s;
             if (weighted) {
                 Vec raw{};
                 raw[kFva] = dv * f * s;
@@ -190,9 +197,11 @@ auto GenericEngine::forward_t(Work<T>& w, std::size_t scenario, Acc* acc, PathAd
                 a[kFva] = -pa->wF[e * U + fund_set(groups_[g].ns)] * fund_slope(groups_[g], c);
                 a[kCol] = dv * value_of(w.weight[groups_[g].ns]) * (c > 0.0 ? wt_.rec[en] : c < 0.0 ? wt_.post[en] : 0.0);
             }
-            if (acc)
-                for (std::size_t m = 0; m < kMeasures; ++m) acc->G[num_ * nodes_.size() + i][m] -= here[m];
-            if (pa->vega) axpy4(pa->vega->lnB[i], here, -1.0);
+            for (std::size_t k = 0; k < w.here.size(); ++k) {
+                if (acc)
+                    for (std::size_t m = 0; m < kMeasures; ++m) acc->grad[k].G[num_ * nodes_.size() + i][m] -= w.here[k][m];
+                if (cfg_.vega) axpy4(pa->vega[k].lnB[i], w.here[k], -1.0);
+            }
         }
     }
     if (boundary) boundary_terms(w, pa, xva);

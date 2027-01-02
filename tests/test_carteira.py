@@ -1,5 +1,6 @@
 """Pasta da carteira: contas independentes, relacoes entre produtos, validador, comparador, adapter de exemplo e lote.
-  py tests/test_carteira.py calcular_carteira.exe comparar_referencia.exe PASTA_DE_TRABALHO"""
+  py tests/test_carteira.py calcular_carteira.exe comparar_referencia.exe agrupar_carteira.exe PASTA_DE_TRABALHO [--jobs]"""
+import array
 import csv
 import datetime as dt
 import math
@@ -13,7 +14,7 @@ sys.path[:0] = [os.path.join(ROOT, "tools"), os.path.join(ROOT, "tools", "integr
 from calendario import add_bd, adjust, bd, is_bd  # noqa: E402
 import formato  # noqa: E402
 
-CALC, COMP, WORK = (os.path.abspath(p) for p in sys.argv[1:4])
+CALC, COMP, GROUP, WORK = (os.path.abspath(p) for p in sys.argv[1:5])
 EXAMPLE = os.path.join(ROOT, "data", "carteira_exemplo")
 checks = failures = 0
 
@@ -398,7 +399,8 @@ def test_values_and_compare():
     check("CVA e DVA positivos", all(v > 0 for (i, k), v in sets.items() if k in ("cva", "dva")))
     m, last = Market(EXAMPLE), {}
     for r in read(f"{out}/perfis.csv"):
-        last[r["netting_set"]] = max(last.get(r["netting_set"], ""), r["data"])
+        if r["medida"] == "epe":  # o PFE tem tambem as datas da grade
+            last[r["netting_set"]] = max(last.get(r["netting_set"], ""), r["data"])
     for n in ("C1-NS2", "C2-NS1"):
         want = m.mva(n, bd(m.today, dt.date.fromisoformat(last[n])) + 21)  # o perfil traz o inicio de cada mes
         check(f"MVA refeito dia a dia, fora do motor ({n})", want > 0 and abs(sets[n, "mva"] / want - 1) < 0.01, f"{sets[n, 'mva']:.2f} {want:.2f}")
@@ -485,6 +487,213 @@ def test_optional_files():
     check("feriados.csv no lugar do calendario nacional", "2027-12-21 nao e dia util, e virou 2027-12-22" in text, text[:300])
 
 
+def text_of(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def crowd(name, sets, each=3):
+    """Carteira inventada: trades comuns do exemplo copiados para varios netting sets, com CSA, rating e prazo diferentes."""
+    to = fresh(name)
+    plain = [t for t in read(f"{EXAMPLE}/trades.csv") if t["trade"][0] in "SNOF"]
+    books = [f"T{k:03d}" for k in range(sets)]
+    give = {}  # trade do exemplo -> copias
+    for k, n in enumerate(books):
+        for j in range(each if k % 4 else 1):
+            give.setdefault(plain[(5 * k + 7 * j) % len(plain)]["trade"], []).append((f"{n}-{j}", n))
+
+    def rewrite(file, make):
+        rows = read(f"{EXAMPLE}/{file}")
+        with open(f"{to}/{file}", "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, rows[0].keys())
+            w.writeheader()
+            w.writerows(make(rows))
+
+    for file in ("trades.csv", "pernas.csv", "fluxos.csv"):
+        rewrite(file, lambda rows: [dict(r, **{"trade": t}, **({"netting_set": n} if "netting_set" in r else {})) for r in rows for t, n in give.get(r["trade"], [])])
+    csa = read(f"{EXAMPLE}/netting_sets.csv")
+    kinds = [dict(csa[3]), dict(csa[1]), dict(csa[2], salto_dolar=""), dict(csa[1], frequencia_margem="diaria")]
+    rewrite("netting_sets.csv", lambda _: [dict(kinds[k % 4], netting_set=n, carteira=f"CARTEIRA_{1 + k // 3 % 2}", rating=("AA", "BBB")[k // 2 % 2]) for k, n in enumerate(books)])
+    im = read(f"{EXAMPLE}/margem_inicial.csv")
+    rewrite("margem_inicial.csv", lambda _: [dict(r, netting_set=n) for n in books[1::3] for r in im if r["netting_set"] == "C1-NS2"])
+    for f in ("referencia.csv", "referencia_perfis.csv", "medias.csv", "extinguishers.csv"):
+        os.remove(f"{to}/{f}")
+    return to, books
+
+
+def near(a, b, files):
+    """Maior diferenca entre duas saidas, relativa ao maior valor da mesma medida."""
+    worst = 0.0
+    for f in files:
+        x, y = read(f"{a}/{f}.csv"), read(f"{b}/{f}.csv")
+        text = lambda rows: [[v for k, v in r.items() if k not in ("valor", "erro_padrao")] for r in rows]
+        if text(x) != text(y):
+            return math.inf
+        for col in ("valor", "erro_padrao"):
+            if col not in x[0]:
+                continue
+            size = {}
+            for r in x:
+                size[r["medida"]] = max(size.get(r["medida"], 1.0), abs(float(r[col] or 0)))
+            worst = max([worst] + [abs(float(p[col] or 0) - float(q[col] or 0)) / size[p["medida"]] for p, q in zip(x, y)])
+    return worst
+
+
+def test_planner():
+    """Varios netting sets num Monte Carlo so, e a divisao em jobs por custo."""
+    src, books = crowd("muitos", 12)
+    files = ("resultado", "perfis", "perfis_carteira")
+    calc = lambda name, *args: (fresh(name, None), run(CALC, src, "--saida", os.path.join(WORK, name), "--caminhos", "1000", *args))
+    alone, (code, text) = calc("m_sos", "--um-por-vez", "--por-cenario")
+    check("um por vez", code == 0, text)
+    check("um por vez: nenhum junto", " + " not in text, text)
+    joint, (code, text) = calc("m_juntos", "--por-cenario")
+    teams = [x.strip().split(" + ") for x in text.splitlines() if x.startswith("  T")]
+    check("juntos: um time por frequencia", code == 0 and sorted(map(len, teams)) == [3, 3, 6] and sorted(sum(teams, [])) == books, text)
+    gap = near(alone, joint, files)
+    check("juntos: os mesmos numeros de um por vez", gap < 1e-9, f"{gap:.2e}")
+    # cenario a cenario, e nao so no total
+    one = lambda folder, kind, t, k: array.array(t, text_of(f"{folder}/cenarios/{k:05d}_{kind}"))
+    names = sorted({x.split("_", 1)[1] for x in os.listdir(f"{alone}/cenarios") if x[0] == "0"})
+    for kind in names:
+        t = "f" if kind.endswith("f32") else "d"
+        pairs = [(one(alone, kind, t, k), one(joint, kind, t, k)) for k in range(1, 13)]
+        check(f"juntos: {kind} igual por cenario", all(len(a) == len(b) and max(abs(p - q) for p, q in zip(a, b)) <= 1e-6 * max(1.0, max(map(abs, a))) for a, b in pairs))
+
+    # deltas e vegas: um acumulador por netting set, na mesma simulacao
+    both = [calc(name, "--sensibilidades", *args) for name, args in (("m_sens_sos", ["--um-por-vez"]), ("m_sens_juntos", []))]
+    check("com sensibilidades: tambem juntos", both[0][1][0] == both[1][1][0] == 0 and " + " not in both[0][1][1] and " + " in both[1][1][1])
+    x, y = ({(r["netting_set"], r["tipo"], r["fator"], r["faixa"]): r for r in read(f"{b[0]}/sensibilidades.csv")} for b in both)
+    size = {}
+    for k, r in x.items():
+        size[k[:2]] = max([size.get(k[:2], 1e-6)] + [abs(float(r[v])) for v in ("cva", "dva", "fva", "colva", "mva")])
+    gap = max(abs(float(x[k][v]) - float(y[k][v])) / size[k[:2]] for k in x.keys() & y.keys() for v in ("cva", "dva", "fva", "colva", "mva"))
+    check("com sensibilidades: as mesmas linhas e numeros de um por vez", x.keys() == y.keys() and {k[1] for k in x} >= {"curve", "spot", "curve_vol", "spot_vol", "credit", "borrow"} and gap < 1e-9, f"{gap:.2e}")
+    check("com sensibilidades: os mesmos VAs", near(both[0][0], both[1][0], files) < 1e-9)
+
+    # a carteira do exemplo tem CDS, media, barreira, lookback e americana: ninguem pode ser juntado
+    text = run(CALC, fresh("m_exemplo"), "--saida", fresh("m_exemplo_saida", None), "--caminhos", "100")[1]
+    check("credito e opcao de caminho rodam sozinhos", " + " not in text, text)
+
+    for n in (1, 3, 20):
+        code, text = run(CALC, src, "--planejar", str(n))
+        lines = [x.split() for x in text.splitlines() if x.startswith("job ")]
+        plan = [[] if x[-1] == "(vazio)" else x[-1].split(",") for x in lines]
+        check(f"plano em {n}: cada netting set uma vez", code == 0 and len(plan) == n and sorted(sum(plan, [])) == books, text)
+        share = [float(x[2].rstrip("%")) for x in lines]
+        check(f"plano em {n}: soma 100%", abs(sum(share) - 100) < 0.06 * n, str(share))
+        if n == 3:
+            check("plano em 3: jobs parecidos", max(share) < 45, str(share))
+    code, text = run(CALC, src, "--planejar", "3")
+    plan = [x.split()[-1].split(",") for x in text.splitlines() if x.startswith("job ")]
+    jobs = [calc(f"m_job{k}", "--job", f"{k}/3", "--por-cenario") for k in (1, 2, 3)]
+    for k, (folder, _) in enumerate(jobs):
+        done = {r["id"] for r in read(f"{folder}/resultado.csv") if r["nivel"] == "netting_set"}
+        check(f"job {k + 1}/3 calcula o que o plano diz", done == set(plan[k]), str(done))
+    total = fresh("m_total", None)
+    code, text = run(GROUP, *[j[0] for j in jobs], "--saida", total)
+    gap = near(alone, total, files) if code == 0 else math.inf
+    check("3 jobs planejados e agrupados: os numeros da rodada unica", gap < 1e-9, f"{gap:.2e} {text}")
+    small, two = crowd("poucos", 2)
+    parts = [fresh(f"m_p{k}", None) for k in (1, 2, 3)]
+    for k, p in enumerate(parts):
+        code, text = run(CALC, small, "--saida", p, "--job", f"{k + 1}/3", "--por-cenario", "--caminhos", "200")
+        check(f"mais jobs que netting sets: job {k + 1} roda", code == 0, text)
+    code, text = run(GROUP, *parts, "--saida", total)
+    check("mais jobs que netting sets: o agrupador aceita o vazio", code == 0 and {r["id"] for r in read(f"{total}/resultado.csv") if r["nivel"] == "netting_set"} == set(two), text)
+    for bad in (["--job", "4/3"], ["--job", "0/3"], ["--job", "2"], ["--planejar", "0"], ["--job", "1/2", "--netting-set", "T001"]):
+        check(f"recusa {' '.join(bad)}", run(CALC, src, *bad)[0] == 2)
+
+
+def test_jobs():
+    """A carteira em 1, 2 e 4 jobs, e o PFE da carteira refeito fora do motor."""
+    src = fresh("distribuida")
+    edit(src, "netting_sets.csv", lambda r: r["netting_set"] == "C1-NS2", "frequencia_margem", "diaria")
+    job = lambda name, *args: (fresh(name, None), run(CALC, src, "--saida", os.path.join(WORK, name), "--por-cenario", "--caminhos", "1000", *args))
+    sets = ["C1-NS1", "C1-NS2", "C2-NS1", "C2-NS2"]
+    one, (code, text) = job("d_um", "--sensibilidades", "--perfil-diario")
+    check("por cenario: rodada unica", code == 0, text)
+    four = [job("d_" + n, "--sensibilidades", "--netting-set", n)[0] for n in sets]
+    two = [job(f"d_par{k}", "--sensibilidades", "--netting-set", n)[0] for k, n in enumerate(("C2-NS2,C1-NS1", "C2-NS1,C1-NS2"))]
+    for name, jobs in (("1", [one]), ("2", two), ("4", four[::-1])):
+        out = fresh("d_total" + name, None)
+        code, text = run(GROUP, *jobs, "--saida", out, "--perfil-diario")
+        bad = [f for f in ("resultado", "perfis", "perfis_carteira", "perfis_diarios", "sensibilidades", "sensibilidades_carteira") if code or text_of(f"{one}/{f}.csv") != text_of(f"{out}/{f}.csv")]
+        check(f"{name} jobs: os mesmos arquivos da rodada unica, byte a byte", not bad, f"{bad} {text}")
+
+    # sensibilidades da carteira: a soma dos netting sets, refeita aqui
+    vas = ("cva", "dva", "fva", "colva", "mva")
+    home = {r["id"]: r["grupo"] for r in read(f"{one}/resultado.csv") if r["nivel"] == "netting_set"}
+    want = {}
+    for r in read(f"{one}/sensibilidades.csv"):
+        for who in (home[r["netting_set"]], "TOTAL"):
+            x = want.setdefault((who, r["tipo"], r["fator"], r["faixa"]), [0.0] * 5)
+            want[(who, r["tipo"], r["fator"], r["faixa"])] = [a + float(r[v]) for a, v in zip(x, vas)]
+    got = {(r["id"], r["tipo"], r["fator"], r["faixa"]): [float(r[v]) for v in vas] for r in read(f"{one}/sensibilidades_carteira.csv")}
+    check("sensibilidades da carteira e do total: a soma dos netting sets", want.keys() == got.keys() and all(math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9) for k in want for a, b in zip(want[k], got[k])))
+    check("sensibilidades da carteira: so com todos os netting sets", not os.path.exists(f"{four[0]}/sensibilidades_carteira.csv"))
+
+    # PFE refeito so com as matrizes: soma por cenario, e o quantil
+    index, paths, pool = read(f"{one}/cenarios/indice.csv"), 1000, {}
+    for r in index:
+        x = array.array("f")
+        x.frombytes(text_of(f"{one}/cenarios/{int(r['ordem']):05d}_exposicao.f32"))
+        check(f"matriz de {r['netting_set']}: meses x cenarios", len(x) == int(r["meses"]) * paths)
+        for who in (r["carteira"], "TOTAL"):
+            for m in range(int(r["meses"])):
+                row = pool.setdefault(who, {}).setdefault(m, [0.0] * paths)
+                pool[who][m] = [a + b for a, b in zip(row, x[m * paths:(m + 1) * paths])]
+    days = {int(r["dia_util"]): r["data"] for r in read(f"{one}/cenarios/dias.csv")}
+    want = {(who, days[21 * m]): sorted(v)[950] for who, rows in pool.items() for m, v in rows.items()}
+    got = {(r["id"], r["data"]): float(r["valor"]) for r in read(f"{one}/perfis_carteira.csv") if r["medida"] == "pfe"}
+    check("PFE da carteira e do total refeito das matrizes", want.keys() == got.keys() and all(math.isclose(want[k], got[k], rel_tol=1e-12, abs_tol=1e-6) for k in want))
+
+    # cada CSA na sua grade, e o perfil diario
+    at = {}
+    for r in read(f"{one}/perfis.csv"):
+        if r["medida"] == "pfe":
+            at.setdefault(r["netting_set"], []).append(r["data"])
+    step = {n: {b - a for a, b in zip(k, k[1:])} for n, k in ((n, [next(d for d, q in days.items() if q == x) for x in v]) for n, v in at.items())}
+    check("CSA diario com PFE diario, e os mensais no mes", step["C1-NS2"] == {1} and step["C1-NS1"] == step["C2-NS1"] == step["C2-NS2"] == {21}, str(step))
+    daily = {}
+    for r in read(f"{one}/perfis_diarios.csv"):
+        daily.setdefault(r["id"], []).append(r)
+    check("perfil diario: todo dia util, e o CSA diario sem nada interpolado", all([r["data"] for r in v] == [days[d] for d in range(len(v))] for v in daily.values()) and {r["origem"] for r in daily["C1-NS2"]} == {"calculado"} and {r["origem"] for r in daily["TOTAL"]} == {"calculado", "interpolado"})
+    check("perfil diario: os calculados sao os do perfil", {(k, r["data"]): float(r["pfe"]) for k in ("CARTEIRA_1", "CARTEIRA_2", "TOTAL") for r in daily[k] if r["origem"] == "calculado"} == got)
+
+    # o que tem de ser recusado
+    out = fresh("d_erro", None)
+    fail = lambda part, *jobs: (lambda c, t: check(f"agrupador recusa: {part}", c == 1 and part in t, t))(*run(GROUP, *jobs, "--saida", out))
+    fail("faltam netting sets: C1-NS2, C2-NS2", four[0], four[2])
+    fail("netting set C1-NS1 repetido", *four, two[0])
+    other = fresh("d_outro", None)
+    run(CALC, src, "--saida", other, "--por-cenario", "--sensibilidades", "--caminhos", "500", "--netting-set", "C2-NS2")
+    fail("'cenarios' e 500", *four[:3], other)
+    edit(src, "netting_sets.csv", lambda r: r["netting_set"] == "C2-NS2", "lgd", "0.5")
+    run(CALC, src, "--saida", other, "--por-cenario", "--sensibilidades", "--caminhos", "1000", "--netting-set", "C2-NS2")
+    fail("'pasta' e", *four[:3], other)
+    cut = f"{four[3]}/cenarios/00004_exposicao.f32"
+    raw = text_of(cut)
+    for part, bad in (("tamanho diferente do indice", raw[:-4]), ("nao e o que o job gravou", b"\0\0\0\1" + raw[4:])):
+        with open(cut, "wb") as f:
+            f.write(bad)
+        fail(part, *four)
+    run(CALC, src, "--saida", four[3], "--caminhos", "1000", "--netting-set", "C2-NS2")
+    fail("sem cenarios/indice.csv", *four)
+    check("agrupador: nada gravado quando recusa", os.listdir(out) == [])
+    check("--netting-set que nao existe, ou repetido", "NAO_HA nao existe" in run(CALC, src, "--saida", other, "--netting-set", "C2-NS2,NAO_HA")[1] and "pedido duas vezes" in run(CALC, src, "--saida", other, "--netting-set", "C2-NS2,C2-NS2")[1])
+
+    # comparador: a referencia da carteira
+    ref = fresh("d_ref")
+    lines = text_of(f"{one}/perfis_carteira.csv").decode().splitlines()
+    for k, want in ((1.0, 0), (1.2, 1)):
+        with open(f"{ref}/referencia_perfis_carteira.csv", "w", encoding="utf-8") as f:
+            f.write("\n".join([lines[0]] + [",".join(x.split(",")[:4] + [repr(k * float(x.split(",")[4]))]) for x in lines[1:] if x.startswith("total") and ",pfe," in x]) + "\n")
+        text = run(COMP, one, ref, "--mtm-bp", "1e6", "--va-pct", "1e6")[1]
+        row = next((x for x in text.splitlines() if x.startswith("perfil_carteira")), "").split()
+        check(f"comparador: PFE do total x {k}", len(row) > 5 and row[4] == str(want), text)
+
+
 def test_adapter_and_batch():
     folder = os.path.join(WORK, "lote")
     if os.path.exists(folder):
@@ -522,9 +731,12 @@ def test_adapter_and_batch():
 
 if __name__ == "__main__":
     os.makedirs(WORK, exist_ok=True)
-    test_independent(), test_parity(), test_validator()
-    if "--sem-calculo" not in sys.argv:
-        test_values_and_compare()
-    test_margin_file(), test_optional_files(), test_adapter_and_batch()
+    if "--jobs" in sys.argv:
+        test_jobs(), test_planner()
+    else:
+        test_independent(), test_parity(), test_validator()
+        if "--sem-calculo" not in sys.argv:
+            test_values_and_compare()
+        test_margin_file(), test_optional_files(), test_adapter_and_batch()
     print(f"{checks} checagens, {failures} falhas")
     sys.exit(1 if failures else 0)

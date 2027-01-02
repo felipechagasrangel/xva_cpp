@@ -365,10 +365,8 @@ void for_each_third(Set& s, F&& f) {
         if (t.extinguisher && !t.extinguisher->own()) f(*t.extinguisher);
     for (auto& x : s.references) f(x);
 }
-inline GenericEngine set_engine(const Snapshot& credit, const GenericMarket& mkt, const std::string& rating,
-                                GenericNettingSet set, GenericConfig cfg) {
-    if (cfg.funding != FundingScope::NettingSet)
-        throw std::invalid_argument("explain: use FundingScope::NettingSet (o funding do liquido do livro nao soma)");
+// O netting set com as curvas de crédito do rating dele e dos terceiros
+inline GenericNettingSet with_credit(const Snapshot& credit, const std::string& rating, GenericNettingSet set) {
     const auto it = credit.hazard.find(rating);
     if (it == credit.hazard.end()) throw std::invalid_argument("Netting set " + set.id + ": rating sem curva: " + rating);
     set.hazard = it->second;
@@ -377,15 +375,27 @@ inline GenericEngine set_engine(const Snapshot& credit, const GenericMarket& mkt
         if (r == credit.hazard.end()) throw std::invalid_argument("Netting set " + set.id + ": rating da referencia " + x.name + " sem curva: " + x.rating);
         x.hazard = r->second;
     });
+    return set;
+}
+inline GenericEngine sets_engine(const Snapshot& credit, const GenericMarket& mkt, std::vector<GenericNettingSet> sets, GenericConfig cfg) {
+    if (cfg.funding != FundingScope::NettingSet)
+        throw std::invalid_argument("explain: use FundingScope::NettingSet (o funding do liquido do livro nao soma)");
     cfg.own = credit.own;
     cfg.col_spread_rec = credit.col_rec;
     cfg.col_spread_post = credit.col_post;
-    return GenericEngine(mkt, {std::move(set)}, credit.fund, std::move(cfg));
+    return GenericEngine(mkt, std::move(sets), credit.fund, std::move(cfg));
 }
-inline std::vector<double> pfe_profile(const Snapshot& s, const RatedSet& n, GenericConfig cfg) {  // simulação própria, sem sensibilidades
+inline GenericEngine set_engine(const Snapshot& credit, const GenericMarket& mkt, const std::string& rating,
+                                GenericNettingSet set, GenericConfig cfg) {
+    std::vector<GenericNettingSet> one;
+    one.push_back(with_credit(credit, rating, std::move(set)));
+    return sets_engine(credit, mkt, std::move(one), std::move(cfg));
+}
+inline GenericResult pfe_run(const Snapshot& s, const RatedSet& n, GenericConfig cfg) {  // simulação própria, sem sensibilidades
     cfg.pfe = true, cfg.vega = cfg.path_values = false, cfg.trace.clear();
-    return set_engine(s, simulation_market(s.market, *s.pfe), n.rating, n.set, std::move(cfg)).run().sets[0].pfe;
+    return set_engine(s, simulation_market(s.market, *s.pfe), n.rating, n.set, std::move(cfg)).run();
 }
+inline std::vector<double> pfe_profile(const Snapshot& s, const RatedSet& n, const GenericConfig& cfg) { return pfe_run(s, n, cfg).sets[0].pfe; }
 // A rodada oficial: VAs, deltas e vegas em `s.market`. Com `s.pfe`, o PFE vem de outra simulação.
 inline SetRun official_run(const Snapshot& s, const RatedSet& n, GenericConfig cfg) {
     std::vector<double> pfe;
@@ -422,7 +432,26 @@ inline std::map<std::string, StepCurve> reference_curves(const GenericNettingSet
     return m;
 }
 
-inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const GenericResult& r) {
+// O resultado do netting set n, como se ele tivesse rodado sozinho. As derivadas só vêm com gradients_by_set
+inline GenericResult only(const GenericResult& all, std::size_t n) {
+    GenericResult r;
+    r.t = all.t, r.t_pfe = all.t_pfe, r.sets = {all.sets[n]}, r.funding = {all.funding[n]};
+    r.cva = r.sets[0].cva, r.dva = r.sets[0].dva, r.colva = r.sets[0].colva, r.mva = r.sets[0].mva;
+    r.fca = r.funding[0].fca, r.fba = r.funding[0].fba, r.fva = r.funding[0].fva;
+    if (!all.by_set.empty()) {
+        const SetGradients& g = all.by_set[n];
+        r.dcva = g.dcva, r.ddva = g.ddva, r.dfva = g.dfva, r.dcolva = g.dcolva, r.dmva = g.dmva;
+        r.vcva = g.vcva, r.vdva = g.vdva, r.vfva = g.vfva, r.vcolva = g.vcolva;
+    } else if (all.sets.size() == 1) {
+        r.dcva = all.dcva, r.ddva = all.ddva, r.dfva = all.dfva, r.dcolva = all.dcolva, r.dmva = all.dmva;
+        r.vcva = all.vcva, r.vdva = all.vdva, r.vfva = all.vfva, r.vcolva = all.vcolva;
+    }
+    return r;
+}
+
+// `r`: o resultado só do netting set `set` do motor (only)
+inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const GenericResult& r, std::size_t set = 0) {
+    if (r.sets.size() != 1) throw std::invalid_argument("sensitivity_rows: um netting set por vez (only)");
     std::vector<SensRow> out;
     const auto& m = e.market();
     const State* g[] = {&r.dcva, &r.ddva, &r.dfva, &r.dcolva, &r.dmva};
@@ -465,16 +494,16 @@ inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const Gener
         for (std::size_t b = 0; !r.vcva.curve.empty() && b < m.scalars[x].vol_steps(); ++b)
             push("spot_vol", m.scalars[x].name, b, b ? m.scalars[x].vol_shape.edges[b - 1] : 0.0, [&](std::size_t q) { return q < 4 ? v[q]->sigma[x][b] * 0.01 : 0.0; });
     }
-    const XvaCurves c0 = e.xva_curves();
+    const XvaCurves c0 = e.xva_curves().only(set);
     auto spread = [&](const char* kind, const std::string& f, const StepCurve& s, auto&& bump) {
         const auto rows = detail::profile_bumps(r, c0, s.values.size(), bump);
         for (std::size_t b = 0; b < rows.size(); ++b)
             push(kind, f, b, b ? s.edges[b - 1] : 0.0, [&](std::size_t q) { return vas(rows[b])[q]; });
     };
-    const std::string& id = e.netting_sets().front().id;
-    if (credit_dependent(e.netting_sets().front())) {
+    const std::string& id = e.netting_sets()[set].id;
+    if (credit_dependent(e.netting_sets()[set])) {
         // O crédito também muda o valor do trade e a chance de ele ainda existir: refaz a rodada, com os mesmos cenários
-        const GenericNettingSet& s0 = e.netting_sets().front();
+        const GenericNettingSet& s0 = e.netting_sets()[set];
         const Vas v0 = vas(r);
         auto credit = [&](const std::string& f, const StepCurve& s, auto&& bump) {
             for (std::size_t b = 0; b < s.values.size(); ++b) {

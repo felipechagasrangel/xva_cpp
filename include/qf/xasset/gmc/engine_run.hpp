@@ -2,6 +2,7 @@
 // Construtor, run() e fechamento: lotes, threads e os perfis finais.
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -180,8 +181,12 @@ inline GenericResult GenericEngine::run(SensMode mode, const State* st) const {
     r.threads = nt;
     r.traces.resize(cfg_.trace.size());
     if (cfg_.path_values) r.paths.resize(cfg_.n_paths);
+    std::vector<std::vector<Vec>> by_set;
+    if (cfg_.path_values_by_set && mode == SensMode::FullTape) throw std::invalid_argument("GenericEngine: path_values_by_set nao vale em FullTape");
+    if (cfg_.gradients_by_set && (mode == SensMode::FullTape || cfg_.funding != FundingScope::NettingSet)) throw std::invalid_argument("GenericEngine: gradients_by_set pede FundingScope::NettingSet, e nao vale em FullTape");
+    if (cfg_.path_values_by_set) by_set.assign(book_.size(), std::vector<Vec>(cfg_.n_paths));
     if (cfg_.pfe && mode != SensMode::FullTape) pfe_alloc(r);
-    std::vector<float> pfe(cfg_.pfe && mode != SensMode::FullTape ? cfg_.n_paths * sets_.size() * n_pfe_ : 0);
+    std::vector<float> pfe(cfg_.pfe && mode != SensMode::FullTape ? cfg_.n_paths * sets_.size() * pfe_node_.size() : 0);
 
     // Cada lote tem o seu acumulador, e os lotes são somados EM ORDEM: o resultado é
     // bit a bit o mesmo com qualquer número de threads.
@@ -237,6 +242,7 @@ inline GenericResult GenericEngine::run(SensMode mode, const State* st) const {
                             }
                         }
                         if (cfg_.path_values) r.paths[s] = v;
+                        for (std::size_t n = 0; n < by_set.size(); ++n) by_set[n][s] = w->by_set[n];
                         for (std::size_t j = 0; j < kMeasures; ++j) m[j] += v[j] / static_cast<double>(legs);
                     }
                     for (std::size_t j = 0; j < kMeasures; ++j) {
@@ -265,6 +271,7 @@ inline GenericResult GenericEngine::run(SensMode mode, const State* st) const {
         if (e) std::rethrow_exception(e);
 
     finish(r, total, mode, s0, draws, pfe);
+    for (std::size_t n = 0; n < by_set.size(); ++n) r.sets[n].paths = std::move(by_set[n]);
     for (const auto& ts : tapes) {
         r.tape_peak_nodes = std::max(r.tape_peak_nodes, ts.peak_nodes);
         r.tape_bytes += ts.capacity_bytes;
@@ -274,7 +281,7 @@ inline GenericResult GenericEngine::run(SensMode mode, const State* st) const {
 }
 
 inline void GenericEngine::pfe_alloc(GenericResult& r) const {
-    for (std::size_t m = 0; m < n_pfe_; ++m) r.t_pfe.push_back(m / 12.0);
+    for (std::uint32_t n : pfe_node_) r.t_pfe.push_back(node_time(n));
 }
 
 // G_c(nó) -> f0: dG(m)/df0[b] = tempo do balde b antes de t_m.  Derivada -> base + spread.
@@ -334,6 +341,35 @@ inline State GenericEngine::from_tape(const std::vector<Vec>& adj, std::size_t m
     return g;
 }
 
+// Dos adjuntos acumulados às derivadas do mercado, por medida
+inline void GenericEngine::gradients(const Grad& a, const State& s0, std::array<State*, 4> grads, std::array<VolState*, 4> vegas) const {
+    const double n = static_cast<double>(cfg_.n_paths);
+    auto G = a.G, sig = a.sig;
+    if (!edge_.empty()) exercise_adjoint(s0, a.edge, G, cfg_.vega ? &sig : nullptr);
+    if (cfg_.vega) {
+        auto bvol = a.vol, bsig = std::move(sig);
+        for (std::size_t c = 0; c < mkt_.curves.size(); ++c)
+            if (curve_on_[c] && !mkt_.curves[c].derived()) drift_adjoint(c, &a.mu[mu_begin_[c]], bvol, bsig);
+        for (const auto& l : logs_) convexity_adjoint(l, &a.conv[l.begin], bvol, bsig);
+        for (const auto& q : caplets_) rate_variance_adjoint(q, &a.conv[q.begin], bvol);
+        for (const auto& q : covs_) rate_cov_adjoint(q, &a.conv[q.begin], bvol, bsig);
+        for (const auto& q : forwards_) forward_variance_adjoint(q, &a.conv[q.begin], bvol, bsig);
+        for (std::size_t m = 0; m < kMeasures; ++m) {
+            VolState& v = *vegas[m] = zero_vols();
+            for (std::size_t c = 0; c < v.curve.size(); ++c)
+                for (std::size_t k = 0; curve_on_[c] && k < v.curve[c].size(); ++k)
+                    for (std::size_t d = 1; d < Mact_; ++d) v.curve[c][k][d] = bvol[vol_begin_[c] + k * Mact_ + d][m] / n;
+            for (std::size_t s = 0; s < v.scalar.size(); ++s)
+                for (std::size_t b = 0; b < v.sigma[s].size(); ++b) {
+                    const auto& q = mkt_.scalars[s].vol_shape.values;
+                    v.sigma[s][b] = bsig[sig_begin_[s] + b][m] / n;
+                    v.scalar[s] += v.sigma[s][b] * (q.empty() ? 1.0 : q[b]);
+                }
+        }
+    }
+    for (std::size_t m = 0; m < kMeasures; ++m) *grads[m] = from_nodes(G, a.X, m, s0, 1.0 / n);
+}
+
 inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode, const State& s0, std::size_t draws,
             std::vector<float>& pfe) const {
     const std::size_t E = expo_.size(), N = sets_.size();
@@ -356,9 +392,10 @@ inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode,
             o.col_rec.push_back(mix(a.rec, s, e, false));
             o.col_post.push_back(mix(a.post, s, e, false));
         }
-        for (std::size_t m = 0; !pfe.empty() && m < n_pfe_; ++m) {
-            float* b = &pfe[(s * n_pfe_ + m) * cfg_.n_paths];
-            const auto q = std::min(cfg_.n_paths - 1, static_cast<std::size_t>(cfg_.pfe_quantile * n));
+        const auto q = quantile_index(cfg_.n_paths, cfg_.pfe_quantile);
+        for (std::size_t m = 0; !pfe.empty() && m < pfe_node_.size(); ++m) {
+            float* b = &pfe[(s * pfe_node_.size() + m) * cfg_.n_paths];
+            if (cfg_.path_exposures && nodes_[pfe_node_[m]] % kDaysPerBucket == 0) o.exposure.insert(o.exposure.end(), b, b + cfg_.n_paths);
             std::nth_element(b, b + q, b + cfg_.n_paths);
             o.pfe.push_back(b[q]);
         }
@@ -391,33 +428,22 @@ inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode,
     double* ses[] = {&r.cva_se, &r.dva_se, &r.fva_se, &r.colva_se};
     State* grads[] = {&r.dcva, &r.ddva, &r.dfva, &r.dcolva};
     VolState* vegas[] = {&r.vcva, &r.vdva, &r.vfva, &r.vcolva};
-    auto G = a.G, sig = a.sig;
-    if (mode == SensMode::Hybrid && !edge_.empty()) exercise_adjoint(s0, a.edge, G, cfg_.vega ? &sig : nullptr);
-    if (mode == SensMode::Hybrid && cfg_.vega) {
-        auto bvol = a.vol, bsig = std::move(sig);
-        for (std::size_t c = 0; c < mkt_.curves.size(); ++c)
-            if (curve_on_[c] && !mkt_.curves[c].derived()) drift_adjoint(c, &a.mu[mu_begin_[c]], bvol, bsig);
-        for (const auto& l : logs_) convexity_adjoint(l, &a.conv[l.begin], bvol, bsig);
-        for (const auto& q : caplets_) rate_variance_adjoint(q, &a.conv[q.begin], bvol);
-        for (const auto& q : covs_) rate_cov_adjoint(q, &a.conv[q.begin], bvol, bsig);
-        for (const auto& q : forwards_) forward_variance_adjoint(q, &a.conv[q.begin], bvol, bsig);
-        for (std::size_t m = 0; m < kMeasures; ++m) {
-            VolState& v = *vegas[m] = zero_vols();
-            for (std::size_t c = 0; c < v.curve.size(); ++c)
-                for (std::size_t k = 0; curve_on_[c] && k < v.curve[c].size(); ++k)
-                    for (std::size_t d = 1; d < Mact_; ++d) v.curve[c][k][d] = bvol[vol_begin_[c] + k * Mact_ + d][m] / n;
-            for (std::size_t s = 0; s < v.scalar.size(); ++s)
-                for (std::size_t b = 0; b < v.sigma[s].size(); ++b) {
-                    const auto& q = mkt_.scalars[s].vol_shape.values;
-                    v.sigma[s][b] = bsig[sig_begin_[s] + b][m] / n;
-                    v.scalar[s] += v.sigma[s][b] * (q.empty() ? 1.0 : q[b]);
-                }
-        }
+    if (mode == SensMode::Hybrid) {
+        Grad all = a.grad[0];
+        for (std::size_t k = 1; k < a.grad.size(); ++k) all.add(a.grad[k]);
+        gradients(all, s0, std::to_array(grads), std::to_array(vegas));
+    }
+    const XvaCurves curves = xva_curves();
+    for (std::size_t k = 0; mode == SensMode::Hybrid && cfg_.gradients_by_set && k < S; ++k) {
+        SetGradients& o = r.by_set.emplace_back();
+        gradients(a.grad[k], s0, {&o.dcva, &o.ddva, &o.dfva, &o.dcolva}, {&o.vcva, &o.vdva, &o.vfva, &o.vcolva});
+        GenericResult one;
+        one.t = r.t, one.sets = {r.sets[k]};
+        margin_gradient(one, {book_[k]}, mkt_, s0, xva_weights(r.t, curves.only(k)), o.dmva = zero_state());
     }
     if (mode != SensMode::None) r.dmva = zero_state(), margin_gradient(r, book_, mkt_, s0, xva_weights(r.t, xva_curves()), r.dmva);
     for (std::size_t m = 0; m < kMeasures; ++m) {
         *ses[m] = se(a.m1[m], a.m2[m]);
-        if (mode == SensMode::Hybrid) *grads[m] = from_nodes(G, a.X, m, s0, 1.0 / n);
         if (mode == SensMode::FullTape) *grads[m] = from_tape(a.tape, m, s0, 1.0 / n, vegas[m]);
     }
 }

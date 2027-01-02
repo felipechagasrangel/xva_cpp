@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 
+#include "qf/xasset/book_io/group.hpp"
 #include "qf/xasset/explain_sample.hpp"
 #include "qf/xasset/hjm_calibration.hpp"
 #include "qf/xasset/hull_white_vol.hpp"
@@ -161,6 +162,40 @@ int main() try {
         const GenericMarket r = read_market(p).market;
         std::filesystem::remove(p);
         check(r.vol_source == "implicita" && r.vol_kept == "USD NTNB", "a origem da vol vai e volta no arquivo de mercado");
+    }
+    {  // PFE na grade, exposição por cenário, e a interpolação contra a simulação diária, com os mesmos cenários
+        GenericNettingSet n;
+        n.id = "D", n.trades = {foreign_vs_cdi("S", "DI", "USDBRL", 0.05, 2.0, 2e6, 1.08e7, true)};
+        GenericConfig c = sample::daily_config(4000);
+        c.grid = GridKind::Monthly, c.path_exposures = true;
+        const RatedSet rated{"A", n};
+        const GenericResult month = set_engine(joint, joint.market, rated.rating, n, c).run();
+        c.grid = GridKind::Daily;
+        const GenericResult same = set_engine(joint, joint.market, rated.rating, n, c).run();
+        c.pfe_grid = true;
+        const GenericResult day = set_engine(joint, joint.market, rated.rating, n, c).run();
+        const auto &pm = month.sets[0].pfe, &pd = day.sets[0].pfe;
+        double gap = 0.0, quantile = 0.0;
+        for (std::size_t m = 0; m < pm.size(); ++m) {
+            gap = std::max({gap, std::fabs(pd[21 * m] / std::max(same.sets[0].pfe[m], 1.0) - 1.0) * (same.sets[0].pfe[m] > 0.0), std::fabs(day.t_pfe[21 * m] - same.t_pfe[m])});
+            std::vector<float> x(month.sets[0].exposure.begin() + static_cast<std::ptrdiff_t>(m * 4000), month.sets[0].exposure.begin() + static_cast<std::ptrdiff_t>((m + 1) * 4000));
+            std::sort(x.begin(), x.end());
+            quantile = std::max(quantile, std::fabs(x[quantile_index(4000, 0.95)] - pm[m]));
+        }
+        check(pd.size() == 21 * pm.size() && gap == 0.0, "pfe_grid: um valor por dia, e nos meses o mesmo de antes");
+        check(quantile == 0.0 && day.sets[0].exposure == same.sets[0].exposure && same.sets[0].exposure.size() == 4000 * pm.size(), "exposicao por cenario: nas datas mensais, e o quantil dela e o PFE");
+        double root = 0.0, line = 0.0, after = 0.0, coupon = 0.0;  // pior erro contra a diária: primeiro mês, meses sem cupom, meses que acabam num cupom
+        for (int d = 1; d < 21 * static_cast<int>(pm.size() - 1); ++d) {
+            const int m = d / 21;
+            if (d % 21 == 0) continue;
+            const double a = pd[21 * m], b = pd[21 * (m + 1)], truth = pd[d];
+            const double r = qf::xa::book_io::between_dates(a, b, 21 * m, 21 * (m + 1), d) / truth - 1.0, l = (a + (b - a) * (d % 21) / 21.0) / truth - 1.0;
+            if (m == 0) root = std::max(root, std::fabs(r)), line = std::max(line, std::fabs(l));
+            else (m % 6 == 5 ? coupon : after) = std::max(m % 6 == 5 ? coupon : after, std::fabs(r));
+        }
+        check(root < 0.04 && root < 0.5 * line, fmt("perfil diario interpolado, 1o mes: erro de ate %.1f%% (reta no tempo: %.1f%%)", 100 * root, 100 * line));
+        check(after < 0.04, fmt("perfil diario interpolado, outros meses: erro de ate %.1f%%", 100 * after));
+        check(coupon > 2.0 * after && coupon < 0.20, fmt("mes que acaba num cupom: a interpolacao nao ve o salto, e erra ate %.1f%%", 100 * coupon));
     }
     std::printf("\n%s\n", g_failures ? "HA FALHAS" : "tudo certo");
     return g_failures ? 1 : 0;

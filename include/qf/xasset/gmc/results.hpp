@@ -1,6 +1,7 @@
 #pragma once
 // RESULTADOS: perfis, medidas, dump de caminho, e a integral que leva dos perfis ao XVA.
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -11,11 +12,16 @@
 
 namespace qf::xa::gmc {
 
+// Posição do quantil numa amostra de n: a mesma para um netting set e para a soma de vários
+inline std::size_t quantile_index(std::size_t n, double q) { return std::min(n - 1, static_cast<std::size_t>(q * static_cast<double>(n))); }
+
 struct NettingSetResult {
     std::string id;
     std::vector<double> epe, ene;            // E[D max(E,0)], E[D max(-E,0)] por data (com CSA)
     std::vector<double> col_rec, col_post;   // sum_g E[D max(C_g,0)], sum_g E[D max(-C_g,0)]
-    std::vector<double> pfe;           // quantil de max(V - C, 0), nas datas mensais
+    std::vector<double> pfe;           // quantil de max(V - C, 0), nas datas de t_pfe: mensais, ou as da grade com pfe_grid
+    std::vector<float> exposure;       // [mês * cenários + cenário] max(V - C, 0), sem desconto. Só com path_exposures
+    std::vector<std::array<double, 4>> paths;  // [cenário]{CVA, DVA, FVA, ColVA}, só com path_values_by_set
     std::vector<double> im, im_paid;   // margem inicial: média de E[D IM] e de E[D IM x remuneração] em cada período. Vazios: sem IM
     double cva = 0.0, dva = 0.0, colva = 0.0, mva = 0.0;
     double bcva() const { return cva - dva; }
@@ -68,6 +74,11 @@ struct KvaResult {
     double total() const { return ccr + cva; }
 };
 
+// As derivadas de um netting set, quando vários dividem a rodada
+struct SetGradients {
+    VolState vcva, vdva, vfva, vcolva;
+    State dcva, ddva, dfva, dcolva, dmva;
+};
 struct GenericResult {
     double cva = 0.0, dva = 0.0, fca = 0.0, fba = 0.0, fva = 0.0, colva = 0.0;
     double mva = 0.0;  // custo de financiar a margem inicial. Sem erro padrão: não é simulado
@@ -83,6 +94,7 @@ struct GenericResult {
     VolState vcva, vdva, vfva, vcolva;  // d/d vol absoluta (só com GenericConfig::vega e sensibilidades)
     State dcva, ddva, dfva, dcolva;  // gradientes (vazios em SensMode::None)
     State dmva;                      // só desconto e câmbio, com o perfil de margem parado. A vega é zero
+    std::vector<SetGradients> by_set;  // por netting set, só com gradients_by_set. Os de cima são a soma
     double seconds = 0.0;
     unsigned threads = 1;
     std::size_t tape_peak_nodes = 0, tape_bytes = 0;  // maior fita de uma thread; soma das fitas
@@ -99,6 +111,11 @@ struct XvaCurves {
     StepCurve col_rec = flat_curve(0.0), col_post = flat_curve(0.0);
     bool survival_weighting = true;
     FundingScope scope = FundingScope::NettingSet;
+    XvaCurves only(std::size_t n) const {  // as do netting set n
+        XvaCurves c = *this;
+        c.hazard = {hazard[n]}, c.lgd = {lgd[n]};
+        return c;
+    }
 };
 
 // Peso de cada data em cada medida. O MESMO vetor pondera os caminhos (adjoint) e os perfis.
