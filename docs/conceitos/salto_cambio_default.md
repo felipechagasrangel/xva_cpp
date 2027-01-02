@@ -128,17 +128,53 @@ Não há CDS da maioria dos clientes em duas moedas, que seria a fonte de mercad
 
 > **Mostre a faixa, não um número.** O CVA é quase linear no salto, e a incerteza do parâmetro é maior que a do modelo.
 
-## 8. O que não cobre
+## 8. Quanto se perde, e quanto disso é o salto
+
+O CVA mistura a chance de quebrar com o tamanho da perda. Cinco números separam as coisas. Código: `jump_ladder` em [wrong_way.hpp](../../include/qf/xasset/wrong_way.hpp). Testes: `tests/test_wrong_way.cpp`.
+
+**1. Perda se o cliente quebrar hoje.** Não tem probabilidade nem simulação:
+
+$$\text{perda} = LGD \times \max\big(V(S(1+J)) - C,\; 0\big)$$
+
+$V(S(1+J))$ é o MtM do netting set com o dólar já saltado. $C$ é o colateral de hoje, chamado **antes** do salto.
+
+**Exemplo à mão.** Compramos US$ 4 milhões a termo. A perna em dólar vale R$ 20 milhões, o MtM é R$ 0,5 milhão e a LGD é 60%. Com o salto de 20%, a perna em dólar sobe R$ 4 milhões e o MtM vai a 4,5 milhões.
+
+| | Sem salto | Dólar +20% |
+|---|---|---|
+| Sem CSA | 0,6 × 0,5 = **0,3 mi** | 0,6 × 4,5 = **2,7 mi** |
+| CSA que cobre o MtM de hoje (C = 0,5) | 0,6 × 0 = **0** | 0,6 × (4,5 − 0,5) = **2,4 mi** |
+
+O CSA zera a perda de hoje sem o salto, e quase não ajuda com ele.
+
+**2. CVA do wrong-way risk** = CVA com o salto do netting set − CVA sem salto. Positivo é *wrong-way*, negativo é *right-way*. Se o netting set não usa salto, é zero: não há nada cobrado.
+
+**3. Escada.** O mesmo netting set com o dólar em −20%, −10%, 0, +10%, +20% e +30%. Os saltos são **absolutos**: a linha de +20% troca o salto do netting set, não soma a ele. Se o salto oficial é outro, como 15%, ele entra na lista.
+
+**4. CVA por 1 ponto a mais de salto** = diferença entre os dois degraus vizinhos ÷ pontos entre eles. O sinal dá a **direção** do netting set, mesmo quando o salto oficial é zero.
+
+**5. Razão ("vezes")** = CVA com o salto ÷ CVA sem salto. Como a probabilidade de default e a LGD são as mesmas nos dois, sobra a razão entre as exposições médias no default.
+
+> **Comparar com o multiplicador regulatório pede cuidado.** O do capital é a exposição com a relação ÷ a média sem ela, no portfólio inteiro, em geral em 1 ano. Aqui o peso é a chance de default em cada data, até o vencimento, e um cliente por vez. Serve como ordem de grandeza, não para substituir o número do capital.
+
+**Onde aparece.** Na aba Estresse da carteira: ranking por CVA e perda de cada cliente. Na tela do trader: o que os trades novos acrescentam ao CVA em cada salto, e a perda do netting set antes e depois deles. O quadro do trader chega com o estresse, depois do preço.
+
+**No CDS, a perda de hoje é uma média.** A referência pode quebrar junto com o cliente. A conta pesa os dois casos pela chance de cada um ([cds.md](cds.md)).
+
+**Para replicar no trabalho.** A perda de hoje é a mais barata: reavalie a carteira uma vez com o dólar multiplicado por $1+J$ e subtraia o colateral. Não pede Monte Carlo. A escada pede uma simulação por salto, só para quem tem dólar, com os **mesmos sorteios**. Sem isso, a diferença entre dois saltos vira ruído.
+
+## 9. O que não cobre
 
 - **Opções de dólar já na carteira.** O salto muda o nível, mas a vol usada até o vencimento é a de sempre. A chance de um salto futuro não aumenta o preço da opção.
 - **Mundo "já quebrou".** Usa a média sobre o instante do salto. A dispersão que se perde é de poucos por cento do câmbio.
 - **Média asiática em andamento.** Um fator só vale para a média inteira do que ainda não era conhecido hoje. No default no meio da janela, os dias que fixaram depois de hoje saltam junto.
 - **Juros e inflação.** Só o câmbio salta. Num estresse de verdade, o DI abre junto.
 - **O nosso default.** O DVA não tem salto.
-- **Um salto por cliente na rodada diária.** O estresse da carteira usa +20% para todos ([visoes_carteira.md](../arquitetura/visoes_carteira.md)). A rodada oficial não tem salto.
+- **Um salto por cliente na rodada diária.** A rodada oficial do demo não tem salto. A escada da carteira usa os mesmos seis para todos ([visoes_carteira.md](../arquitetura/visoes_carteira.md)).
 
 ## Exercícios
 
 1. Hazard de 4%, 3 anos, salto de 30%. Quanto o câmbio "vivo" fica abaixo do forward? (Resposta: $1-e^{-0{,}036} = 3{,}5\%$.)
 2. Um exportador vende dólar a termo para o banco. O salto dele deve ser positivo ou negativo? O risco é *wrong-way*? (Resposta: ele quebra com o dólar **baixo**, então negativo. Nós compramos dólar e ele nos deve quando o dólar **sobe**: *right-way*.)
-3. Por que o CVA com CSA fica maior que sem CSA com salto de 40%, na primeira tabela? (Dica: pense no colateral que **nós** entregamos antes do salto.)
+3. No exemplo da seção 8, qual é a perda de hoje com o dólar 20% **menor**, sem CSA? (Resposta: o MtM vai a 0,5 − 4 = −3,5 milhões. Nós devemos a ele, então a perda é zero.)
+4. Por que o CVA com CSA fica maior que sem CSA com salto de 40%, na primeira tabela? (Dica: pense no colateral que **nós** entregamos antes do salto.)

@@ -203,6 +203,12 @@ target_link_libraries(tests_asian PRIVATE aadmc)
 xva_apply_flags(tests_asian)
 add_test(NAME asian COMMAND tests_asian)
 
+# Perda no default do cliente e salto do dolar (docs/conceitos/salto_cambio_default.md, secao 8)
+add_executable(tests_wrong_way tests/test_wrong_way.cpp)
+target_link_libraries(tests_wrong_way PRIVATE aadmc)
+xva_apply_flags(tests_wrong_way)
+add_test(NAME wrong_way COMMAND tests_wrong_way)
+
 add_executable(tests_extinguisher tests/test_extinguisher.cpp)
 target_link_libraries(tests_extinguisher PRIVATE aadmc)
 xva_apply_flags(tests_extinguisher)
@@ -275,6 +281,9 @@ if(Python3_Interpreter_FOUND)
              $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/fila)
     # CSA bilateral e unilateral: tela (so com o Node), servidor, motor e banco
     find_program(NODE_EXECUTABLE node)
+    if(NODE_EXECUTABLE)
+        add_test(NAME jump_view COMMAND ${NODE_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/jump_view.js)
+    endif()
     add_test(NAME csa_fluxo COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_csa.py
              $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/csa_fluxo $<$<BOOL:${NODE_EXECUTABLE}>:${NODE_EXECUTABLE}>)
     # Commodity na cotacao: tela, servidor, motor e banco

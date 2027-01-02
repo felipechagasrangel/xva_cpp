@@ -34,7 +34,7 @@ from pathlib import Path
 from plot_xva import fail
 
 VA = ("cva", "dva", "fva", "colva")
-VERSION = 16  # 16: explain_files.theta, e market e pd da visao explain_terms medidos a partir dele; 15: quote_trades.barrier e monitoring; 14: quote_trades.level2; 13: quote_trades.fixed_fx; 12: quote_trades.quantity; 2: quote_trades.tenor; 3: as tabelas de VIEW_TABLES; 4: quote_trades.average_days; 5: o extinguisher em quote_trades; 6: o salto do dolar no default; 7: funding_profile; 8: runs.va_vols e runs.pfe_vols; 9: explain_files e a visao explain_terms; 10: o slippage dela desconta tambem o hedge de cambio; 11: quote_trades.pair e quote_events.premise
+VERSION = 17  # 17: default_jumps; 16: explain_files.theta, e market e pd da visao explain_terms medidos a partir dele; 15: quote_trades.barrier e monitoring; 14: quote_trades.level2; 13: quote_trades.fixed_fx; 12: quote_trades.quantity; 2: quote_trades.tenor; 3: as tabelas de VIEW_TABLES; 4: quote_trades.average_days; 5: o extinguisher em quote_trades; 6: o salto do dolar no default; 7: funding_profile; 8: runs.va_vols e runs.pfe_vols; 9: explain_files e a visao explain_terms; 10: o slippage dela desconta tambem o hedge de cambio; 11: quote_trades.pair e quote_events.premise
 MARKET = "mercado"  # parte com os dados comuns a todas as carteiras
 T, R, I = "TEXT", "REAL", "INTEGER"
 
@@ -60,14 +60,15 @@ SCHEMA = {
     "xva_profile": ({"netting_set": T, "t0": R, "t1": R, **{m: R for m in VA}}, ("netting_set", "t0")),
     "funding_profile": ({"netting_set": T, "t0": R, "t1": R, "need": R, "excess": R}, ("netting_set", "t0")),
     "stress": ({"netting_set": T, "scenario": T, "mtm": R, **{m: R for m in VA}}, ("netting_set", "scenario")),
+    "default_jumps": ({"netting_set": T, "jump": R, "cva": R, "loss": R, "official": I}, ("netting_set", "jump")),
     "limits": ({"netting_set": T, "pfe_limit": R}, ("netting_set",)),
     "runs": ({"schema": I, "previous_date": T, "n_paths": I, "seed": I, "grid": T, "pfe_quantile": R, "mta_smooth": R,
               "seconds_official": R, "seconds_explain": R, "explain_runs": I, "va_vols": T, "pfe_vols": T}, ()),
 }
 
-VIEW_TABLES = {"cashflows": 2, "xva_profile": 2, "stress": 2, "limits": 2, "funding_profile": 3, "explain_files": 5}  # desde que runs.schema existem
-ADDED = {2: 3, 3: 7, 5: 9}  # runs.schema: versao do banco que criou as tabelas dele
-SCHEMAS = (1, 2, 3, 4, 5, 6)
+VIEW_TABLES = {"cashflows": 2, "xva_profile": 2, "stress": 2, "limits": 2, "funding_profile": 3, "explain_files": 5, "default_jumps": 7}  # desde que runs.schema existem
+ADDED = {2: 3, 3: 7, 5: 9, 7: 17}  # runs.schema: versao do banco que criou as tabelas dele
+SCHEMAS = (1, 2, 3, 4, 5, 6, 7)
 THETA = 6  # desde este schema, explain_files tem theta, e market, pd e hedges partem da curva rolada. Antes: da data e do prazo de D-1
 VOLS = ("va_vols", "pfe_vols")  # em runs desde o schema 4: origem da vol dos VAs e da do PFE. Antes: vazio
 
@@ -371,6 +372,14 @@ def check_views(st, d, b):
     if schema < 3:
         return
     import ftp  # ftp.py importa este modulo
+    if schema >= VIEW_TABLES["default_jumps"]:
+        rows, cva = defaultdict(list), {s: v["cva"] for s, v in levels(st, d, b).items()}
+        for r in st.read("default_jumps", d, b):
+            rows[r["netting_set"]].append(r)
+        for s, v in cva.items():
+            used = [r["cva"] for r in rows[s] if r["official"]]
+            if len(used) != 1 or not any(r["jump"] == 0 for r in rows[s]) or abs(used[0] - v) > 1e-6 * abs(v) + 1e-2:
+                fail(f"{d}/{b}/{s}: salto do dolar no default: a linha oficial tem CVA {used}, e o oficial e {v}")
     now, have = ftp.today(st, d), ftp.profiles(st, d, b)
     for s, v in levels(st, d, b).items():
         x = ftp.fva(have.get(s, []), now)

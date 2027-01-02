@@ -748,12 +748,21 @@ static int run(int argc, char** argv) {
             va(w, "value", x.incremental);
         }
     };
+    auto jumps = [](json::Writer& w, const JumpLadder& before, const JumpLadder& after) {
+        w.key("jumps");
+        auto o = w.object();
+        for (const auto& [name, all] : {std::pair{"before", &before}, std::pair{"after", &after}}) {
+            w.key(name);
+            auto a = w.array();
+            for (const auto& x : all->rows) w.value(std::vector<double>{x.size, x.cva, x.loss, x.official ? 1.0 : 0.0});
+        }
+    };
     if (part == "stress") {
         const Stress z = price_stress(s, set, trades, cfg, shocks);
         json::Writer w;
         {
             auto o = w.object();
-            scenarios(w, z.scenarios);
+            scenarios(w, z.scenarios), jumps(w, z.before, z.after);
             w.key("timing");
             auto times = w.object();
             w.key("stress") = z.seconds, w.key("stress_runs") = z.runs, w.key("full") = z.full;
@@ -999,7 +1008,7 @@ static int run(int argc, char** argv) {
                 va(w, "value", v);
             }
         }
-        if (part == "all") scenarios(w, q.scenarios);
+        if (part == "all") scenarios(w, q.scenarios), jumps(w, q.jumps_before, q.jumps_after);
         const auto done = std::chrono::steady_clock::now();
         auto span = [](auto from, auto to) { return std::chrono::duration<double>(to - from).count(); };
         w.key("seconds") = span(t0, done);

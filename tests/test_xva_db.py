@@ -134,6 +134,7 @@ def refused(what, word, *edits):
 
 ns = "C1-NS1"
 prof = lambda d: ("xva_profile", d, shift(3, f"{ns},0,", 1000))  # acompanha o CVA, para testar as outras conferencias
+leap = lambda d: ("default_jumps", d, shift(2, f"{ns},0,", 1000))  # idem
 files = lambda col: ("explain_files", D[4], shift(col, f"{ns},cva,", 1000))
 refused("standard de D-1 diferente do oficial recusado", "standard de D-1", files(2))
 refused("pos que nao bate com os degraus de posicao recusado", "standard - pos", files(5))
@@ -142,9 +143,10 @@ refused("market que nao bate com os degraus de mercado recusado", "market - thet
 refused("rodada nova sem theta recusada", "sem theta", ("explain_files", D[4], lambda x: "\n".join(l.rstrip("\r").rsplit(",", 1)[0] for l in x.strip().split("\n")) + "\n"))
 refused("hedge de DV01 que nao sai das sensibilidades recusado", "DV01", files(7))
 refused("CVA adulterado recusado", "por periodo", ("measures", D[4], shift(2, f"{ns},cva,", 1000)))
-refused("CVA adulterado nas duas tabelas recusado", "efeitos", ("measures", D[4], shift(2, f"{ns},cva,", 1000)), prof(D[4]))
+refused("CVA adulterado nas duas tabelas recusado", "efeitos", ("measures", D[4], shift(2, f"{ns},cva,", 1000)), prof(D[4]), leap(D[4]))
+refused("CVA da escada do salto adulterado recusado", "salto do dolar", leap(D[4]))
 refused("sensibilidade adulterada recusada", "previsto", ("sensitivities", D[1], shift(5, f"{ns},curve,DI,3,", 1e4)))
-pair = lambda d: (("measures", d, shift(2, f"{ns},cva,", 1000)), ("explain", d, shift(5, f"{ns},0,time,,cva,", 1000)), prof(d),
+pair = lambda d: (("measures", d, shift(2, f"{ns},cva,", 1000)), ("explain", d, shift(5, f"{ns},0,time,,cva,", 1000)), prof(d), leap(d),
                   ("explain_files", d, lambda x: shift(3, f"{ns},cva,", 1000)(shift(4, f"{ns},cva,", 1000)(shift(11, f"{ns},cva,", 1000)(shift(5, f"{ns},cva,", 1000)(shift(6, f"{ns},cva,", 1000)(x)))))))
 refused("refazer D sem refazer D+1 e recusado, com a dica", "foi refeita", *pair(D[2]))
 refused("fluxo adulterado recusado", "fluxos somam", ("cashflows", D[4], shift(7, f"{ns},", 1000)))
@@ -191,7 +193,7 @@ for a, d in zip(D, D[1:]):
         def strip(x, h=h):
             head, *rows = [l.rstrip("\r").split(",") for l in x.strip().split("\n")]
             return "\n".join(",".join(r) for r in [head[:-1], *([*r[:7], repr(h.get((r[0], r[1], True), 0.0)), repr(h.get((r[0], r[1], False), 0.0)), *r[9:11]] for r in rows)]) + "\n"
-        undo += [edit("explain_files", d, strip, b), edit("runs", d, lambda x: re.sub(r"\n6,", "\n5,", x), b)]
+        undo += [edit("explain_files", d, strip, b), edit("runs", d, lambda x: re.sub(r"\n7,", "\n5,", x), b)]
 err, _ = load()
 o = ask("SELECT count(*), count(explain_theta), max(abs(explain_market - (market - f.standard_prev))) FROM explain_terms JOIN explain_files f USING (date, portfolio, netting_set, measure)")[0]
 with contextlib.redirect_stdout(io.StringIO()):
@@ -202,12 +204,23 @@ for u in undo:
 load()
 check(rest(dump()) == rest(before), "rodadas novas de volta: o mesmo banco de antes")
 
+# ---- rodada do schema 6: sem a escada do salto do dolar no default
+move(store / "default_jumps", tmp / "default_jumps")
+undo = [edit("runs", d, lambda x: re.sub(r"\n7,", "\n6,", x), b) for d in D for b in st.parts[d]]
+err, _ = load()
+check(err is None and xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]["jumps"] == [], f"rodada do schema 6: continua valendo, sem a escada do salto {err or ''}")
+for u in undo:
+    u()
+move(tmp / "default_jumps", store / "default_jumps")
+load()
+check(rest(dump()) == rest(before), "e a escada volta com as rodadas novas")
+
 # ---- rodada antiga (schema 1), gravada antes de fluxos, estresse, periodo e limite
 for t in xva_db.VIEW_TABLES:
     move(store / t, tmp / t)
 err, _ = load()
 check(err is not None and "falta" in err, "rodada nova sem os fluxos recusada")
-undo = [edit("runs", d, lambda x: re.sub(r"\n6,(.*),\w*,\w*\n", r"\n1,\1\n", x.replace(",va_vols,pfe_vols", "")), b) for d in D for b in xva_db.Store(store).parts[d]]
+undo = [edit("runs", d, lambda x: re.sub(r"\n7,(.*),\w*,\w*\n", r"\n1,\1\n", x.replace(",va_vols,pfe_vols", "")), b) for d in D for b in xva_db.Store(store).parts[d]]
 err, out = load()
 x = xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]
 check(err is None and x["vols"] == ["", ""] and ask("SELECT count(*) FROM cashflows")[0][0] == 0 and x["flows"] == [] and x["limit"] is None, "rodada antiga continua valendo, sem as visoes novas")
@@ -245,6 +258,9 @@ for text, word in (("curve,until,borrow_bp,lend_bp\nA,2,1,1\nA,1,1,1\n", "cresce
             check(False, f"mensagem errada: {e}")
 jump = xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]["stress"]
 check(len(jump) == 9 and any("default do cliente" in k for k in jump), "nove cenarios de estresse chegam a tela, com o salto do dolar no default")
+steps = xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]["jumps"]
+check([r[0] for r in steps] == [-0.2, -0.1, 0, 0.1, 0.2, 0.3] and [r[3] for r in steps] == [0, 0, 1, 0, 0, 0] and abs(steps[4][1] - next(v for k, v in jump.items() if "default do cliente" in k)[1]) < 1e-6 * steps[4][1],
+      "a escada do salto chega a tela, e +20% e o cenario de estresse")
 
 part = tmp / "recente"
 for t in store.iterdir():
@@ -353,6 +369,7 @@ with closing(sqlite3.connect(path)) as con:
         con.execute(f"ALTER TABLE runs DROP COLUMN {col}")
     con.execute("DROP VIEW explain_terms")
     con.execute("DROP TABLE explain_files")
+    con.execute("DROP TABLE default_jumps")
     con.execute("ALTER TABLE quote_trades DROP COLUMN pair")
     con.execute("ALTER TABLE quote_trades DROP COLUMN quantity")
     con.execute("ALTER TABLE quote_trades DROP COLUMN fixed_fx")
@@ -367,6 +384,7 @@ with closing(sqlite3.connect(path)) as con:
     check(count() == before and con.execute("SELECT DISTINCT va_vols, pfe_vols FROM runs").fetchall() == [("", "")], "banco da versao 7 atualizado: origem da vol vazia nas rodadas antigas")
     con.execute("DROP VIEW explain_terms")
     con.execute("DROP TABLE explain_files")
+    con.execute("DROP TABLE default_jumps")
     con.execute("ALTER TABLE quote_trades DROP COLUMN pair")
     con.execute("ALTER TABLE quote_trades DROP COLUMN quantity")
     con.execute("ALTER TABLE quote_trades DROP COLUMN fixed_fx")
@@ -381,6 +399,7 @@ with closing(sqlite3.connect(path)) as con:
     check(count() == before and con.execute("SELECT count(*) FROM explain_terms").fetchone()[0] == 0, "banco da versao 8 atualizado: ganha explain_files e explain_terms")
     con.execute("DROP VIEW explain_terms")
     con.execute("ALTER TABLE explain_files DROP COLUMN theta")
+    con.execute("DROP TABLE default_jumps")
     con.execute("CREATE VIEW explain_terms AS SELECT date, market - standard_prev - hedge_dv01 AS slippage FROM explain_files")
     con.execute("ALTER TABLE quote_trades DROP COLUMN pair")
     con.execute("ALTER TABLE quote_trades DROP COLUMN quantity")

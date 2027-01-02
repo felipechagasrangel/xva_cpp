@@ -114,7 +114,7 @@ static int run(int argc, char** argv) {
             t.t_off = since(t0), t0 = Clock::now();
             if (prev) t.x = explain_set(prev->snap, t.p, t.pr, s, t.c, t.cr, mv, cfg);
             t.t_exp = since(t0), t0 = Clock::now();
-            if (t.c) t.views = {cash_flows(s.market, t.cr->engine.netting_sets()[0].trades, &t.cr->engine.netting_sets()[0]), xva_profile(t.cr->r, t.cr->engine.xva_curves()), stress_set(s, *t.c, *t.cr, cfg)};
+            if (t.c) t.views = {cash_flows(s.market, t.cr->engine.netting_sets()[0].trades, &t.cr->engine.netting_sets()[0]), xva_profile(t.cr->r, t.cr->engine.xva_curves()), stress_set(s, *t.c, *t.cr, cfg), jump_ladder(s, *t.c, t.cr->r, cfg).rows};
             t.t_view = since(t0);
         });
         day->runs.resize(s.books.size());

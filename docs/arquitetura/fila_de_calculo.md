@@ -31,7 +31,7 @@ Os cenários de estresse levam mais tempo que todo o resto. Por isso cada cotaç
 | `part` | Traz | Prioridade |
 |---|---|---|
 | `main` | VAs, PFE e gregas | sai primeiro |
-| `stress` | os cenários de estresse | só sai quando não há `main` esperando |
+| `stress` | os cenários de estresse e a escada do [salto do dólar no default](../conceitos/salto_cambio_default.md#8-quanto-se-perde-e-quanto-disso-é-o-salto) | só sai quando não há `main` esperando |
 
 - O trader pode aprovar antes de o estresse chegar. Se ele falhar, o preço continua valendo.
 - Um estresse que já começou vai até o fim. Com uma calculadora só, uma cotação nova pode esperar por ele.

@@ -75,13 +75,23 @@ function stressCard(q,r){
   if(!r.scenarios)return named("stress",wide(title,null,el("p",{class:z.state==="error"?"msg":"sub",role:"status"},z.state==="error"?"Os cenários não saíram: "+z.error+".":"Calculando os cenários de estresse… O preço acima já está completo, e não depende deles.")));
   return named("stress",wide(title,"VAs incrementais, em R$, com o choque aplicado ao netting set inteiro. A cor mostra a diferença para o caso base",matrix("Cenário",[{name:"Base",v:I,total:true},...r.scenarios.map(s=>({name:s.name+(s.rating?` (${s.rating})`:""),v:s.value}))],[...M.map((n,i)=>({name:n,plain:1,get:q=>q.v[i]})),{name:"Total",plain:1,get:q=>tot(q.v)},{name:"Δ FVA",get:q=>q.v[2]-I[2]},{name:"Δ total",get:q=>tot(q.v)-tot(I)}])));
 }
+// O dólar salta quando o cliente quebra: o que estes trades acrescentam ao CVA e à perda, em cada salto
+function jumpCard(q,r){
+  const A=r.jumps&&r.jumps.after,v=jumpView(A);if(!v)return null;
+  const B=r.jumps.before,b=i=>B[i]||[A[i][0],0,0,0],inc=A.map((a,i)=>[a[0],a[1]-b(i)[1],0,a[3]]),w=jumpView(inc),title="Se o cliente quebrar e o dólar saltar";
+  if(v.dir==="neutro"&&w.dir==="neutro")return named("jump",wide(title,`Nem o netting set nem estes trades têm dólar: o salto não muda nada. Perda se o cliente quebrar hoje: ${compact(v.now[2])}, e era ${compact(b(A.indexOf(v.now))[2])} sem estes trades.`));
+  const say=w.dir==="neutro"?"Estes trades não mudam o risco de o dólar saltar no default":w.dir==="wrong-way"?`Wrong-way: cada ponto a mais de alta do dólar no default aumenta o CVA destes trades em ${compact(w.point)}`:`Right-way: cada ponto a mais de alta do dólar no default reduz o CVA destes trades em ${compact(-w.point)}`,far=v.at(.2);
+  return named("jump",wide(title,say+`. ${v.now[0]?`O preço já usa ${jumpName(v.now[0])}, que vale ${compact(w.charge)} do CVA incremental`:"O preço acima não inclui salto"}.`+(v.none[1]>1?` Com +20%, o CVA do netting set seria ${nf(2).format(far[1]/v.none[1])}× o sem salto.`:""),
+    matrix("Dólar no default",A.map((a,i)=>({name:jumpName(a[0])+(a[3]?" (no preço)":""),i})),[{name:"CVA incremental",plain:1,get:x=>inc[x.i][1]},{name:"Contra sem salto",get:x=>inc[x.i][1]-w.none[1]},{name:"CVA do netting set",plain:1,get:x=>A[x.i][1]},{name:"Perda antes",plain:1,get:x=>b(x.i)[2]},{name:"Perda depois",plain:1,get:x=>A[x.i][2]}]),
+    el("p",{class:"sub"},"Perda se ele quebrar hoje, antes e depois destes trades: LGD × o que o cliente passaria a dever, menos o colateral que já está conosco. O colateral foi chamado antes do salto.")));
+}
 function cdsCard(q,r){
   const K=r.credits||[],I=r.incremental,together=(r.scenarios||[]).find(s=>s.name.startsWith("Referência nunca"));
   return K.length?named("cds",wide("CDS destes trades",together?`Do CVA incremental de ${compact(I[0])}, ${compact(I[0]-together.value[0])} vêm da chance de a referência quebrar junto com o cliente (wrong-way risk). O resto vem da variação do spread. O PFE não inclui a quebra da referência: veja “Se ela quebrar hoje”, o que o CDS passa a valer`:null,
       table(["Referência","Nós","Se ela quebrar hoje","Quebra junto","A mercado","Contratado","PD até o fim","Recup.","Vol"],K.map(c=>[`${c.name} (${c.currency})`,c.side>0?"compra":"vende",compact(c.payoff),nf(1).format(c.joint*100)+"%",bps(c.par),bps(c.level),...[c.default_prob,c.recovery,c.vol].map(v=>nf(0).format(v*100)+"%")])))):null;
 }
 // O estresse chegou depois: troca só estes cartões, para não apagar o que o trader está digitando
-function stressArrived(q){for(const[id,f]of[["stress",stressCard],["time",timeCard],["cds",cdsCard]]){const old=$(id);if(old)old.replaceWith(f(q,q.result));}}
+function stressArrived(q){for(const[id,f]of[["stress",stressCard],["jump",q=>jumpCard(q,q.result)||named("jump",el("span"))],["time",timeCard],["cds",cdsCard]]){const old=$(id);if(old)old.replaceWith(f(q,q.result));}}
 function detail(q){
   const out=[el("div",{class:"filters"},el("h2",{},`${q.id} · ${client(q)} · versão ${q.version}`),pill(q.status),el("span",{class:"sub"},`pedido por ${q.sales}`+(q.note?`: “${q.note}”`:"")))];
   if(q.status==="pricing")return[...out,pricingClock(q)];
@@ -146,7 +156,7 @@ function detail(q){
       table(["Commodity","Futuro US$","Correlação usada","Futuro do quanto","Com +10 pontos","Com −10 pontos"],G.filter(c=>c.quanto).map(c=>[c.name,...[c.future_usd].map(nf(c.spot_usd<1?4:2).format),nf(0).format(c.corr_usd*100)+"%",...[c.quanto_future,c.quanto_future_up,c.quanto_future_dn].map(nf(c.spot_usd<1?4:2).format)]))):null,
     done?null:wide("Ajustar premissas","A cotação inteira é refeita, com e sem os trades novos. A taxa dos trades não muda",pend?null:el("div",{class:"form",style:"margin-bottom:10px"},field("Seu nome",who)),adjust()),
     wide("O que muda no netting set",r.existing_trades?`${r.netting_set}, rating ${r.rating}, ${r.existing_trades} trades hoje${r.csa?", com CSA":", sem CSA"}${r.default_fx_pct?`, dólar ${r.default_fx_pct>0?"+":""}${nf(1).format(r.default_fx_pct)}% no default do cliente`:""}. A diferença entre o incremental e o isolado é o efeito do netting. O pico do PFE pode não mudar e o trade consumir limite em outro prazo: veja o gráfico`:`Cliente novo, rating ${r.rating}${r.csa?", com CSA":", sem CSA"}`,r.csa_terms?el("p",{class:"sub",style:"margin-bottom:6px"},csaText(r.csa_terms)):null,matrix("",cols.map(([name,v,p])=>({name,v,p,total:name==="Incremental"})),[...M.map((n,i)=>({name:n,plain:1,get:q=>q.v[i]})),{name:"Total",plain:1,get:q=>tot(q.v)},{name:"Pico do PFE",plain:1,get:q=>q.p},...(lim?[{name:"Uso do limite",plain:1,get:q=>pct(usage(q.p))}]:[])])),
-    stressCard(q,r),
+    stressCard(q,r),jumpCard(q,r)||named("jump",el("span")),
     card("Gregas do XVA, somadas","O que os trades acrescentam, R$ por choque em todos os prazos de uma vez",null,[["Fator","Choque",...M,"Total"],Object.entries(agg).map(([k,v])=>{const[a,b]=k.split("|");return[["credit","own_credit","borrow","lend","col_rec","col_post"].includes(a)?(b.startsWith("ref ")?"Terceiro "+b.slice(4):"Spread"):a==="spot_vol"&&G.some(c=>c.pair===b)?factor(b).replace("US$","R$"):a==="future"?slope(b):factor(b),kinds[a],...v,tot(v)];}).filter(x=>x.slice(2).some(v=>Math.abs(v)>=.005))],{wide:true}),
     timeCard(q,r),history));
   return out;

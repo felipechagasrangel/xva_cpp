@@ -208,6 +208,7 @@ Uma pasta por tabela e por data, um arquivo por carteira. Várias máquinas grav
 | `cashflows` | trade, pagamento | indexador, data, valor esperado, valor presente, amortização |
 | `xva_profile` | netting set, período | CVA, DVA, FVA e ColVA que nascem no período |
 | `stress` | netting set, cenário | MtM e VAs com o choque aplicado |
+| `default_jumps` | netting set, salto do dólar | CVA e perda se o cliente quebrar hoje; `official` marca o salto da rodada |
 | `limits` | netting set | limite de PFE |
 | `runs` | carteira | versão do esquema, data anterior, cenários, semente, tempos, origem da vol dos VAs e do PFE |
 
@@ -232,7 +233,7 @@ Antes de gerar os dashboards a partir dos CSVs, `xva_dashboards.py` (ou, no banc
 
 As rodadas com `runs.schema = 1` são de antes dessas quatro tabelas. Continuam válidas, só que sem as visões novas. A `funding_profile` ([FVA para outras curvas de FTP](fva_por_ftp.md)) existe a partir de `runs.schema = 3`.
 
-**PFE em simulação própria** (`runs.schema = 4`). Com `Snapshot::pfe` preenchido, a rodada oficial faz uma segunda simulação, sem sensibilidades, com a vol histórica. Ela só alimenta a coluna `pfe` e o uso de limite. VAs, sensibilidades e explain não mudam. No demo, a "história" são as vols do primeiro dia, paradas. Custo medido: a rodada oficial fica 50% mais cara em CPU, cerca de 10% do total com explain, fluxos e estresse. As colunas `va_vols` e `pfe_vols` ficam vazias nas rodadas antigas. A `explain_files` existe a partir de `runs.schema = 5`.
+**PFE em simulação própria** (`runs.schema = 4`). Com `Snapshot::pfe` preenchido, a rodada oficial faz uma segunda simulação, sem sensibilidades, com a vol histórica. Ela só alimenta a coluna `pfe` e o uso de limite. VAs, sensibilidades e explain não mudam. No demo, a "história" são as vols do primeiro dia, paradas. Custo medido: a rodada oficial fica 50% mais cara em CPU, cerca de 10% do total com explain, fluxos e estresse. As colunas `va_vols` e `pfe_vols` ficam vazias nas rodadas antigas. A `explain_files` existe a partir de `runs.schema = 5`, e a `default_jumps`, de `runs.schema = 7`.
 
 ---
 

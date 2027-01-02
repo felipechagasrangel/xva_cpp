@@ -381,6 +381,9 @@ base, up20, own = (x["result"] for x in (a, b, c))
 near = lambda x, y: abs(x - y) < 1e-6 * abs(y)
 check(base["trades"][0]["level"] == up20["trades"][0]["level"] > own["trades"][0]["level"] and near(up20["incremental"][0], next(s["value"][0] for s in base["scenarios"] if "default" in s["name"]))
       and up20["incremental"][0] > 1.3 * base["incremental"][0], f"salto de 20%: mesmo NDF, CVA {base['incremental'][0]:.0f} vira {up20['incremental'][0]:.0f}, igual ao cenario")
+ladder = {k: {r[0]: r for r in x["jumps"]["after"]} for k, x in (("base", base), ("up20", up20))}
+check(base["jumps"]["before"] == [] and near(ladder["base"][0][1], base["incremental"][0]) and ladder["base"][0][3] == 1 and near(ladder["base"][0.2][1], up20["incremental"][0]) and ladder["up20"][0.2][3] == 1
+      and ladder["up20"][0.2][2] > ladder["up20"][0][2] >= 0, "escada do salto: a mesma com e sem salto no preco, e cada linha e a cotacao com aquele salto")
 call("trader", f"quotes/{a['id']}/reprice", {"user": "T", "default_fx_pct": 20})
 check(near(wait(a["id"])["result"]["incremental"][0], up20["incremental"][0]), "o trader pode impor o salto na recotacao")
 check([call("sales", "quotes", {**one, "client_fx_jump": 900, "trades": [NDF]})[0], ext({"reference": "client", "fx_jump": 0.1})[0], ext({"reference": "BB", "fx_jump": 5})[0]] == [400] * 3

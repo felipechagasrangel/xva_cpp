@@ -19,7 +19,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | [exemplo_a_mao.md](conceitos/exemplo_a_mao.md) (07) | XVA inteiro à mão em 4 cenários e 3 datas (`exemplo_a_mao`) |
 | [credito_csa_xva.md](conceitos/credito_csa_xva.md) (06) | Crédito, netting set, CSA, CVA, DVA, FCA/FBA e portfólio |
 | [theta_no_explain.md](conceitos/theta_no_explain.md) | O que é passagem do tempo no explain, por que a curva rola, e um dia refeito à mão |
-| [salto_cambio_default.md](conceitos/salto_cambio_default.md) | wrong-way risk com o dólar: salto do câmbio no default, com e sem CSA, e no extinguisher |
+| [salto_cambio_default.md](conceitos/salto_cambio_default.md) | wrong-way risk com o dólar: salto do câmbio no default, com e sem CSA, no extinguisher, e quanto se perde se o cliente quebrar hoje |
 | [fva_por_ftp.md](arquitetura/fva_por_ftp.md) | FVA para várias curvas de FTP sem nova simulação: o que gravar por netting set e quando a matriz de preços é necessária |
 
 ### Curvas, modelo e calibração

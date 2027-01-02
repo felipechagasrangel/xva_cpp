@@ -258,6 +258,8 @@ class Desk:
         if "scenarios" not in r and late.is_file():
             x = json.loads(late.read_text(encoding="utf-8"))
             r["scenarios"], t, u = x["scenarios"], r["timing"], x["timing"]
+            if "jumps" in x:  # as cotacoes de antes nao tem
+                r["jumps"] = x["jumps"]
             if u["full"] > 0:  # so agora se sabe quanto a simulacao leva sem gregas
                 greeks = max(0.0, t["sweep"] - u["full"])
                 t.update(va=t["va"] - greeks, greeks=t["greeks"] + greeks, split=True)

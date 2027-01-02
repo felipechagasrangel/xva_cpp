@@ -152,6 +152,14 @@ function drawCascade(steps,total,note,c,cum){
   return s;
 }
 // Linha por data (categorias igualmente espaçadas); o eixo não parte do zero
+// Escada do salto do dólar no default: linhas [salto, CVA, perda se quebrar hoje, 1 no salto oficial], em ordem. `point`: CVA por 1 ponto
+// a mais de salto, entre os dois saltos vizinhos do oficial. Positivo é wrong-way: o cliente nos deve mais justo quando quebra
+function jumpView(J){
+  if(!J||J.length<2)return null;
+  const now=J.find(r=>r[3]),none=J.find(r=>r[0]===0),up=J.findIndex(r=>r[0]>now[0]),i=up<0?J.length-2:Math.max(0,up-1),a=J[i],b=J[i+1],point=(b[1]-a[1])/((b[0]-a[0])*100);
+  return{now,none,point,charge:now[1]-none[1],at:x=>J.find(r=>Math.abs(r[0]-x)<1e-9),dir:Math.abs(point)<1e-9*Math.max(1,Math.abs(now[1]))?"neutro":point>0?"wrong-way":"right-way"};
+}
+const jumpName=x=>x===0?"sem salto":(x>0?"+":"−")+nf(Number.isInteger(Math.round(x*1e6)/1e4)?0:1).format(Math.abs(x)*100)+"%";
 const dateLines=o=>sized(()=>drawDates(o));
 function drawDates(o){  // {dates, series:[{name,color,y}], at, unit}
   const ph=phone(),W=fit(o.w||1100),H=o.h||230,L={l:ph?54:70,r:ph?62:90,t:18,b:26},v=o.series.flatMap(q=>q.y).filter(x=>x!=null),n=o.dates.length;

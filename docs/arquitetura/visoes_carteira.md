@@ -38,7 +38,15 @@ Os mesmos nove choques para todos os netting sets: rating de todos um degrau pio
 
 É diferente dos outros. "Câmbio +10%" pergunta o que acontece se o dólar subir **hoje**. O salto pergunta quanto perdemos a mais se o dólar subir **justamente quando o cliente quebra**. O MtM de hoje não muda. O modelo está em [salto_cambio_default.md](../conceitos/salto_cambio_default.md).
 
-A aba tem um quadro só dele, "Quem sofre", ordenado pela alta do CVA. Como ler:
+A aba tem três quadros sobre ele:
+
+- **Quem piora:** direção (*wrong-way* ou *right-way*), CVA sem salto e com +20%, e quanto o CVA anda por ponto a mais. Ordenado pela alta do CVA.
+- **Perda se o cliente quebrar hoje:** como está e com o dólar +20%. Um cliente por vez: não some como se todos quebrassem juntos.
+- **CVA em cada salto,** de −20% a +30%.
+
+As contas estão em [salto_cambio_default.md, seção 8](../conceitos/salto_cambio_default.md#8-quanto-se-perde-e-quanto-disso-é-o-salto). A tabela gravada é a `default_jumps`. Rodadas de antes dela mostram só o quadro antigo, com +20%.
+
+Como ler o primeiro:
 
 - **Alta grande com CSA** é o caso a olhar primeiro. O CVA de hoje é pequeno e parece seguro, mas o colateral foi chamado antes do salto.
 - **Variação negativa** é o cliente para quem vendemos dólar a termo: ele nos deve menos no pior momento.
@@ -62,7 +70,7 @@ Uso = pico do PFE 95% ÷ limite do netting set. No demo, os limites são inventa
 
 ## Custo
 
-Medido no demo (12 datas, 16 netting sets, 1.000 cenários): 85 s de CPU, contra 39 s da rodada oficial e 109 s do explain. Quase tudo é o estresse, com seis simulações por netting set, mais uma para quem tem dólar. Os fluxos usam 2 cenários, e a visão no tempo, nenhum.
+Medido no demo (12 datas, 16 netting sets, 1.000 cenários): 85 s de CPU, contra 39 s da rodada oficial e 109 s do explain. Quase tudo é o estresse, com seis simulações por netting set, mais uma para quem tem dólar. A escada do salto soma cinco para quem tem dólar, e não entrou nessa medição. Os fluxos usam 2 cenários, e a visão no tempo, nenhum.
 
 ## Para levar ao trabalho
 

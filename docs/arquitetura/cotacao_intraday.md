@@ -90,7 +90,7 @@ Todo trade tem o campo **Extingue se quebrar**: o próprio cliente ou um terceir
 | zero | 1.888 | 0 |
 | threshold zero, MTA de 500 mil | 5.976 | 5.692 |
 
-**Salto do dólar no default do cliente** vale para o netting set inteiro. É uma premissa de risco: o Sales não preenche, e o pedido sai com 0. O trader vê sempre o cenário de +20% e pode impor outro número em *Ajustar premissas*. A conta está em [salto_cambio_default.md](../conceitos/salto_cambio_default.md).
+**Salto do dólar no default do cliente** vale para o netting set inteiro. É uma premissa de risco: o Sales não preenche, e o pedido sai com 0. O trader vê sempre o cenário de +20% e um quadro com o CVA e a perda de hoje em cada salto, de −20% a +30%. Ele pode impor outro número em *Ajustar premissas*. A conta está em [salto_cambio_default.md](../conceitos/salto_cambio_default.md).
 
 **De onde vem a vol.** São dois mercados, com as mesmas curvas e os mesmos preços de hoje, e duas simulações:
 

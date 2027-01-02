@@ -21,7 +21,7 @@
 #include <chrono>
 #include <utility>
 
-#include "qf/xasset/explain.hpp"
+#include "qf/xasset/wrong_way.hpp"
 
 namespace qf::xa::gmc {
 
@@ -197,6 +197,7 @@ struct Quote {
     std::size_t dates = 0;  // datas de exposição da simulação. Os perfis saem só nos meses
     std::vector<double> t, epe_before, epe_after, ene_before, ene_after, pfe_before, pfe_after, pfe_alone;
     std::vector<ShockResult> scenarios;
+    JumpLadder jumps_before, jumps_after;  // o netting set sem e com os trades novos
 };
 
 // Um perfil por data de exposição, só nos meses: a grade do CSA pode ter outras datas no meio
@@ -240,6 +241,7 @@ inline GenericConfig plain_config(GenericConfig cfg) {  // só os VAs
 // Os VAs incrementais em cada cenário. `a` e `b`: a rodada base, com e sem os trades novos (b nulo: cliente novo).
 struct Stress {
     std::vector<ShockResult> scenarios;
+    JumpLadder before, after;          // a escada do salto do dólar no default. Sem choques pedidos, ou sem dólar no mercado, vazia
     double seconds = 0.0, full = 0.0;  // o total, e a média dos cenários que refazem a simulação
     std::size_t runs = 0;
 };
@@ -266,6 +268,13 @@ inline Stress stress_scenarios(const Snapshot& market, const RatedSet& set, cons
         if (o.runs - runs == (b ? 2u : 1u)) o.full += took, ++complete;
     }
     if (complete) o.full /= static_cast<double>(complete);
+    if (!shocks.empty() && std::any_of(market.market.scalars.begin(), market.market.scalars.end(), [](const auto& x) { return x.name == "USDBRL"; })) {
+        const auto t0 = std::chrono::steady_clock::now();
+        o.after = jump_ladder(market, with, a, plain);
+        if (b) o.before = jump_ladder(market, set, *b, plain);
+        o.runs += o.before.runs + o.after.runs;
+        o.seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    }
     return o;
 }
 // Só os cenários, sem gregas nem PFE: a parte lenta da cotação, para calcular à parte. Dá os mesmos números.
@@ -372,7 +381,7 @@ inline Quote price_quote(const Snapshot& market, RatedSet existing_set, const st
     }
 
     const Stress z = stress_scenarios(market, set, with, a.r, b ? &b->r : nullptr, shocks, plain);
-    o.scenarios = z.scenarios;
+    o.scenarios = z.scenarios, o.jumps_before = z.before, o.jumps_after = z.after;
     o.timing.stress = z.seconds, o.timing.stress_runs = z.runs;
     o.timing.split = z.full > 0.0;
     o.timing.sweep = swept;

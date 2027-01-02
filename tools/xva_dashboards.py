@@ -131,6 +131,9 @@ def details(st, d, b, sens=None, vols=None, betas=None, points=None):
         prof[r["netting_set"]].append([sig(r["t0"]), sig(r["t1"]), *(sig(r[m], 8) for m in VA)])
     for r in st.read("stress", d, b):
         stress[r["netting_set"]][r["scenario"]] = [sig(r[k], 9) for k in ("mtm", *VA)]
+    jumps = defaultdict(list)
+    for r in st.read("default_jumps", d, b):
+        jumps[r["netting_set"]].append([r["jump"], sig(r["cva"], 9), sig(r["loss"], 9), r["official"]])
     fund, curve = defaultdict(list), ftp.today(st, d)
     for r in st.read("funding_profile", d, b):
         fund[r["netting_set"]].append([sig(r["t0"]), sig(r["need"], 9), sig(r["excess"], 9)])
@@ -138,7 +141,7 @@ def details(st, d, b, sens=None, vols=None, betas=None, points=None):
     usd = next((r["value"] for r in st.read("market", d, MARKET) if (r["kind"], r["factor"]) == ("spot", "USDBRL")), None) if betas else None
     run = st.read("runs", d, b)[0]
     limit = {r["netting_set"]: r["pfe_limit"] for r in st.read("limits", d, b)}
-    return {s: {"sens": {**agg.get(s, {}), **{k: [sig(x) for x in v] for k, v in nodes.get(s, {}).items()}}, "exp": profile[s], "trades": pos[s], "flows": flows[s], "prof": prof[s], "stress": stress[s],
+    return {s: {"sens": {**agg.get(s, {}), **{k: [sig(x) for x in v] for k, v in nodes.get(s, {}).items()}}, "exp": profile[s], "trades": pos[s], "flows": flows[s], "prof": prof[s], "stress": stress[s], "jumps": sorted(jumps[s]),
                 "fund": fund[s], "ftp": curve,
                 "limit": limit.get(s), "q": run["pfe_quantile"], "vols": [run["va_vols"], run["pfe_vols"]],
                 **({"idx": bolsa.exposure(agg.get(s, {}), rating[s], betas), "usd": usd} if betas else {})} for s in rating}

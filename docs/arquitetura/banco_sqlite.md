@@ -30,7 +30,7 @@ py tools/xva_dashboards.py out/xva.db --last 22
 
 - **Só entra o que mudou.** Cada data tem um SHA-256 do conteúdo. Repetir o comando não faz nada; data alterada é trocada por inteiro.
 - **Tudo ou nada.** Se um número não fecha, nenhuma data entra e o banco fica como estava.
-- **Confere antes de gravar:** XVA de D-1 mais efeitos igual ao XVA de D, e previsto igual a sensibilidades vezes variações, fluxos somando o MtM e XVA por período somando o XVA. Também recusa coluna trocada, linha repetida, valor vazio e NaN.
+- **Confere antes de gravar:** XVA de D-1 mais efeitos igual ao XVA de D, e previsto igual a sensibilidades vezes variações, fluxos somando o MtM, XVA por período somando o XVA e a escada do salto com o CVA oficial na linha do salto oficial. Também recusa coluna trocada, linha repetida, valor vazio e NaN.
 - **Refazer D obriga a refazer D+1.** O explain de D+1 parte dos números de D. Se só D mudou, a carga recusa e diz qual data falta.
 - **Carteira faltando gera aviso.** Se ontem havia 4 carteiras e hoje chegaram 3, a carga entra, mas avisa que os totais estão incompletos. Rode de novo quando a quarta terminar.
 - **Banco antigo é atualizado na carga,** sem perder linhas. As telas pedem essa carga se o banco for de uma versão anterior.
@@ -98,7 +98,7 @@ Medido com 120 datas, 4 carteiras e 16 netting sets (1,06 milhão de linhas): ba
 
 Código: `tools/xva_db.py` (esquema, carga, conferência), `tools/xva_dashboards.py` (telas). Teste: `tests/test_xva_db.py`.
 
-**Banco de uma versão anterior.** A leitura pede uma carga nova, e `xva_db.py load` acrescenta o que falta sem apagar nada. A versão 8 trouxe `runs.va_vols` e `runs.pfe_vols`, a origem da vol dos VAs e do PFE. A versão 9 trouxe a tabela `explain_files` e a visão `explain_terms`; a 10 pôs o hedge de câmbio no slippage dela. A versão 11 trouxe `quote_trades.pair` e `quote_events.premise`, os pares cuja taxa era premissa na hora da aprovação. A versão 14 trouxe `quote_trades.level2`, o segundo strike de collar e spread. A versão 15 trouxe `quote_trades.barrier` e `quote_trades.monitoring`. A versão 16 trouxe `explain_files.theta`: nas rodadas antigas ele fica vazio, e `explain_terms` usa a regra antiga para elas ([quebra da série](../conceitos/theta_no_explain.md#7-como-replicar-em-outro-sistema)).
+**Banco de uma versão anterior.** A leitura pede uma carga nova, e `xva_db.py load` acrescenta o que falta sem apagar nada. A versão 8 trouxe `runs.va_vols` e `runs.pfe_vols`, a origem da vol dos VAs e do PFE. A versão 9 trouxe a tabela `explain_files` e a visão `explain_terms`; a 10 pôs o hedge de câmbio no slippage dela. A versão 11 trouxe `quote_trades.pair` e `quote_events.premise`, os pares cuja taxa era premissa na hora da aprovação. A versão 14 trouxe `quote_trades.level2`, o segundo strike de collar e spread. A versão 15 trouxe `quote_trades.barrier` e `quote_trades.monitoring`. A versão 17 trouxe a tabela `default_jumps`, vazia nas rodadas antigas. A versão 16 trouxe `explain_files.theta`: nas rodadas antigas ele fica vazio, e `explain_terms` usa a regra antiga para elas ([quebra da série](../conceitos/theta_no_explain.md#7-como-replicar-em-outro-sistema)).
 
 **Os termos da mesa** ([definições](explain_diario.md)) por carteira e dia. Em SQL, `cross` se chama `cross_term`, porque `CROSS` é palavra reservada:
 

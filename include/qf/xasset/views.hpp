@@ -6,6 +6,7 @@
 //    cash_flows    cada pagamento futuro: valor esperado, valor presente e amortização.  soma(pv) = MtM
 //    xva_profile   em que período nasce cada pedaço do XVA.                              soma = XVA oficial
 //    stress_set    MtM e XVAs com o mercado, o crédito e o funding chocados
+//    (a perda no default e o salto do dólar estão em wrong_way.hpp)
 
 #include "qf/xasset/quote.hpp"
 
@@ -103,12 +104,6 @@ struct StressRow {
 };
 // Níveis em cada cenário (a base é a rodada oficial). Rating e funding só reintegram os perfis. O salto no default do
 // cliente simula de novo, menos no netting set sem trade em dólar: ali nada muda. A commodity em reais salta com o dólar.
-inline bool in_dollar(const GenericNettingSet& s, const std::map<std::string, CommodityInfo>& commodities = {}) {
-    auto usd = [&](const auto& f) { return f.scalar == "USDBRL" || commodities.count(f.scalar) > 0; };
-    return std::any_of(s.trades.begin(), s.trades.end(), [&](const GenericTrade& t) {
-        return std::any_of(t.flows.begin(), t.flows.end(), usd) || std::any_of(t.floats.begin(), t.floats.end(), usd);
-    });
-}
 inline std::vector<StressRow> stress_set(const Snapshot& market, const RatedSet& n, const SetRun& base, GenericConfig cfg) {
     cfg.pfe = cfg.vega = cfg.path_values = false;
     const auto scale = rating_scale(market);
