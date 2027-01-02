@@ -94,6 +94,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 
 | Arquivo | Tema |
 |---|---|
+| [recorte_producao.md](arquitetura/recorte_producao.md) | **Comece aqui para avaliar o código:** o que é motor, o que é estudo, e o que falta para produção |
 | [arquitetura_xva_aad_producao.md](arquitetura/arquitetura_xva_aad_producao.md) | Arquitetura de referência para motor XVA multi-ativo com HJM, GBM e AAD |
 | [manual_debug_streaming.md](arquitetura/manual_debug_streaming.md) | Manual prático para encontrar, isolar e debugar cenários sem cubo na RAM |
 

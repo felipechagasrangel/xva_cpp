@@ -265,6 +265,7 @@ if(Python3_Interpreter_FOUND)
     add_test(NAME xva_export COMMAND ${CMAKE_COMMAND} -DDEMO=$<TARGET_FILE:demo_generic_mc> -DPY=${Python3_EXECUTABLE}
              -DSCRIPT=${CMAKE_SOURCE_DIR}/tools/plot_xva.py -DOUT=${CMAKE_BINARY_DIR}/xva_export
              -P ${CMAKE_SOURCE_DIR}/cmake/xva_export_test.cmake)
+    add_test(NAME benchmark COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/benchmark_resumo.py --rapido --exe $<TARGET_FILE:demo_generic_mc>)
     add_test(NAME xva_store COMMAND ${CMAKE_COMMAND} -DDEMO=$<TARGET_FILE:demo_carteiras> -DPY=${Python3_EXECUTABLE}
              -DSCRIPT=${CMAKE_SOURCE_DIR}/tools/xva_dashboards.py -DOUT=${CMAKE_BINARY_DIR}/xva_store
              -P ${CMAKE_SOURCE_DIR}/cmake/xva_store_test.cmake)

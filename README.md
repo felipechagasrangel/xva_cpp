@@ -1,5 +1,27 @@
 # AAD + Monte Carlo em C++
 
+## O núcleo em 15 minutos
+
+O repositório tem um **motor de XVA** e, em volta dele, muito material de estudo. Para entender só o motor:
+
+1. **O que é motor e o que não é** (3 min): [recorte_producao.md](docs/arquitetura/recorte_producao.md).
+2. **A conta à mão** (5 min): os passos 1 a 3 de [exemplo_a_mao.md](docs/conceitos/exemplo_a_mao.md).
+3. **Uma carteira inventada, calculada e conferida** (2 min, depois de [compilar](#build-e-execução)):
+
+```powershell
+.\build\Release\calcular_carteira.exe data/carteira_exemplo --saida out/exemplo
+```
+
+```powershell
+.\build\Release\comparar_referencia.exe out/exemplo data/carteira_exemplo
+```
+
+4. **O código** (5 min), nesta ordem, em `include/qf/xasset/gmc/`: `trades.hpp` (o que entra), `results.hpp` (o que sai) e `engine_run.hpp` (a simulação, do começo ao fim).
+
+Tempo e memória, com uma tabela pronta: `py tools/benchmark_resumo.py`.
+
+## A biblioteca
+
 Biblioteca didática, header-only, de **AAD (Adjoint Algorithmic Differentiation)** com **Monte Carlo**:
 
 - **Modelos:** Hull-White 1F (taxa curta, simulação exata), GBM (ação / câmbio) e um **gerador multifator BRL** (DI, cupom de IPCA, cupom cambial, USDBRL e IPCA correlacionados, com Cholesky).
@@ -34,6 +56,8 @@ Depois, leia o código nesta ordem: `tape.hpp` → `number.hpp` → `engine.hpp`
 
 ### O que é motor e o que é estudo
 
+A lista completa, com a validação e os limites, está em [recorte_producao.md](docs/arquitetura/recorte_producao.md).
+
 - **Motor:** `include/qf/xasset/generic_mc.hpp`, a porta de entrada, e as partes em `gmc/`. É o que `calcular_carteira`, `demo_carteiras`, `demo_quote` e `demo_generic_mc` usam. `explain.hpp` e `book_io/` rodam em cima dele.
 - **Apoio do motor:** alguns headers fora de `gmc/`, como `netting.hpp` (CSA), `scenarios.hpp`, `market.hpp`, `brl_swaps.hpp` e as fórmulas de barreira, lookback e americana. Não são legado: sem eles o motor não compila.
 - **Trilha didática:** `qf/models/`, `qf/products/`, `qf/engine.hpp`, `xasset/xva.hpp`, `hjm.hpp` e `wwr.hpp`. São os modelos dos primeiros capítulos, e alguns servem de referência nos testes. Nenhum programa do motor depende deles.
@@ -66,7 +90,7 @@ include/
                            engine_simulation, engine_price, engine_asian, engine_commodity, engine_path_options (barreira, lookback, americana),
                            engine_exposure (CSA e perfis), capital (KVA), engine_adjoint, engine_run
 apps/                      demo_swap, demo_cap, demo_options, demo_ndf, demo_memory, demo_brl, demo_calibration, demo_xva, exemplo_a_mao, demo_hjm, demo_modelos, demo_generic_mc, demo_hull_white, calibrar_mercado (gera o mercado_*.txt calibrado), demo_moedas, demo_carteiras, demo_memoria (chamado por tools/memoria.py), demo_quote (chamado por tools/xva_quotes.py), calcular_carteira e comparar_referencia (carteira em CSVs; docs/integracao/)
-tools/                     fetch_market_data.ps1 (download), build_market_data.cpp (brutos -> CSV mensal), plot_xva.py + xva_report_template.html (JSON do demo_generic_mc -> relatório HTML), mercado_b3.py (curvas da B3), vol_sofr.py (vol própria da SOFR, de curvas diárias), vertices.py (DV01 por vértice), casos_swaps.py (casos de teste), memoria.py + xlsx.py (memória de cálculo em Excel), ftp.py (FVA para várias curvas de FTP), bolsa.py + estimar_betas.py (exposição do XVA a IBOV e S&P), demo.py (demonstração do portal com dados inventados), xva_portal.py (todas as telas num endereço), xva_dashboards.py + web/ (armazenamento do demo_carteiras -> dashboards), integracao/ (peças e exemplo de adapter, lote de casos)
+tools/                     fetch_market_data.ps1 (download), build_market_data.cpp (brutos -> CSV mensal), benchmark_resumo.py (tabela de tempo e memória), plot_xva.py + xva_report_template.html (JSON do demo_generic_mc -> relatório HTML), mercado_b3.py (curvas da B3), vol_sofr.py (vol própria da SOFR, de curvas diárias), vertices.py (DV01 por vértice), casos_swaps.py (casos de teste), memoria.py + xlsx.py (memória de cálculo em Excel), ftp.py (FVA para várias curvas de FTP), bolsa.py + estimar_betas.py (exposição do XVA a IBOV e S&P), demo.py (demonstração do portal com dados inventados), xva_portal.py (todas as telas num endereço), xva_dashboards.py + web/ (armazenamento do demo_carteiras -> dashboards), integracao/ (peças e exemplo de adapter, lote de casos)
 data/                      market_history.csv (61 meses reais), mercado_*.txt e b3_vertices_*.csv (curvas da B3), casos_swaps.* (15 swaps fictícios), implied_vols_ilustrativo.csv,
                            credit_spreads_ilustrativo.csv, commodities_ilustrativo.csv, moedas_ilustrativo.csv, fixings_ilustrativo.csv, cds_ilustrativo.csv e smile_ilustrativo.csv (inventados), raw/ (brutos)
 tests/                     test_main.cpp (26 checagens), test_xasset.cpp (24), test_calibration.cpp (27)

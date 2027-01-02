@@ -312,6 +312,53 @@ Na carteira padrão (5 anos), o híbrido bate com a fita em `2e-15` e com o bump
 
 ---
 
+### 8.5 Resumo reproduzível
+
+Um comando refaz as tabelas abaixo ([benchmark_resumo.py](../../tools/benchmark_resumo.py)). Os cenários diferem um pouco dos de 8.1 e 8.4: aqui entram também o MVA e o KVA.
+
+```powershell
+py tools/benchmark_resumo.py --saida out/benchmark.md
+```
+
+Medido em 02/01/2027, com 16 threads. Processador: Intel64 Family 6 Model 186 Stepping 2, GenuineIntel.
+
+**Tempo e memória**
+
+|  | 5 anos, mensal | 2 anos, diária | 25 anos, mensal, grande |
+| --- | ---: | ---: | ---: |
+| Cenários | 2.000 | 2.000 | 5.000 |
+| Trades | 20 | 20 | 100 |
+| Deltas | 184 | 76 | 1.817 |
+| Vegas | 299 | 119 | 3.306 |
+| Só os VAs | 0,031 s | 0,111 s | 3,1 s |
+| VAs + todos os deltas | 0,061 s (2,0×) | 0,270 s (2,4×) | 7,5 s (2,4×) |
+| VAs + deltas + vegas | 0,080 s (2,6×) | 0,316 s (2,9×) | 11,4 s (3,6×) |
+| Bump de todos os deltas, projetado | 11,6 s | 24,6 s | 3,3 h |
+| Ganho nos deltas | 190× | 91× | 1.569× |
+| Pico de RAM, com deltas e vegas | 10 MB | 16 MB | 55 MB |
+| Maior diferença contra o bump | 2e-08 (12 fatores) | 5e-07 (8 fatores) | 2e-06 (2 fatores) |
+
+**Valores, em R$ (± 1 erro padrão)**
+
+|  | 5 anos, mensal | 2 anos, diária | 25 anos, mensal, grande |
+| --- | ---: | ---: | ---: |
+| CVA | 170.846 ± 449 | 81.631 ± 697 | 2.408.015 ± 14.413 |
+| − DVA | -18.294 ± 280 | -15.984 ± 328 | -1.590.424 ± 15.425 |
+| FVA | 113.041 ± 269 | 50.823 ± 313 | 837.902 ± 5.478 |
+| ColVA | 3.258 ± 96 | 934 ± 27 | 101.642 ± 400 |
+| MVA | 505.867 | 338.368 | 727.718 |
+| **Total** | 774.719 | 455.771 | 2.484.853 |
+| KVA (fora do total) | 256.055 | 74.835 | 13.728.301 |
+
+- Carteira e mercado inventados, com CSA (threshold), reuso do colateral e margem inicial. O KVA usa a EPE como exposição.
+- Entre parênteses: quantas vezes o tempo de calcular só os VAs. A compilação dos trades está incluída.
+- O bump é projetado: poucos fatores medidos, multiplicados pelo número de deltas. O pico de RAM é o do processo inteiro.
+- Diferença contra o bump: sobre o maior delta da medida na amostra. Os mesmos cenários nos dois lados.
+
+O ganho é contra a **reprecificação completa de cada fator**, sem nenhuma otimização. Um sistema que já evita parte dessas contas ganha menos.
+
+---
+
 ## Anexo A. Protocolo para comparar benchmarks e protótipos
 
 Ao avaliar ganhos de desempenho de qualquer prova de conceito (interna ou externa), compare sempre nas mesmas condições:
