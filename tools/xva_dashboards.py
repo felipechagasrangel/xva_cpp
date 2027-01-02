@@ -148,9 +148,10 @@ def details(st, d, b, sens=None, vols=None, betas=None, points=None):
 
 
 def summary(st, d, b, now):
+    cap = {r["netting_set"]: [r["method"], r["why"], *(sig(r[k], 9) for k in ("ead", "k_ccr", "k_cva", "ccr", "cva", "cva_alone"))] for r in st.read("capital", d, b)}
     return [{"id": r["netting_set"], "rating": r["rating"], "cds": sig(r["cds_bp"], 5), "mtm": sig(r["mtm"], 9),
              "csa": [r["threshold"], r["mta"], r["mpor_days"]] if r["csa"] else None,
-             "v": {m: sig(x, 9) for m, x in now[r["netting_set"]].items()}} for r in st.read("netting_sets", d, b)]
+             "cap": cap.get(r["netting_set"]), "v": {m: sig(x, 9) for m, x in now[r["netting_set"]].items()}} for r in st.read("netting_sets", d, b)]
 
 
 FILES = ("standard_prev", "market", "pd", "pos", "standard", "hedge_dv01", "hedge_spot", "hedge_vega", "hedge_funding", "theta")

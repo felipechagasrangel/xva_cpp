@@ -117,6 +117,13 @@ static int run(int argc, char** argv) {
             if (t.c) t.views = {cash_flows(s.market, t.cr->engine.netting_sets()[0].trades, &t.cr->engine.netting_sets()[0]), xva_profile(t.cr->r, t.cr->engine.xva_curves()), stress_set(s, *t.c, *t.cr, cfg), jump_ladder(s, *t.c, t.cr->r, cfg).rows};
             t.t_view = since(t0);
         });
+        std::vector<CapitalInput> bank;  // o capital de CVA diversifica entre todas as contrapartes, de todas as carteiras
+        for (std::size_t k = 0; k < tasks.size(); ++k)
+            if (tasks[k].c) bank.push_back({tasks[k].c, done[k].get()});
+        const auto capital = capital_rows(s, bank);
+        std::size_t next = 0;
+        for (Task& t : tasks)
+            if (t.c) t.views.capital = capital[next++];
         day->runs.resize(s.books.size());
         for (std::size_t b = 0; b < s.books.size(); ++b) {
             xva_store::BookResult out;

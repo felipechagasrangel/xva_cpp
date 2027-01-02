@@ -85,6 +85,21 @@ function jumpCard(q,r){
     matrix("Dólar no default",A.map((a,i)=>({name:jumpName(a[0])+(a[3]?" (no preço)":""),i})),[{name:"CVA incremental",plain:1,get:x=>inc[x.i][1]},{name:"Contra sem salto",get:x=>inc[x.i][1]-w.none[1]},{name:"CVA do netting set",plain:1,get:x=>A[x.i][1]},{name:"Perda antes",plain:1,get:x=>b(x.i)[2]},{name:"Perda depois",plain:1,get:x=>A[x.i][2]}]),
     el("p",{class:"sub"},"Perda se ele quebrar hoje, antes e depois destes trades: LGD × o que o cliente passaria a dever, menos o colateral que já está conosco. O colateral foi chamado antes do salto.")));
 }
+// KVA incremental. before e after: [EAD, capital CCR, capital CVA, KVA CCR, KVA CVA], os dois pelo mesmo método
+const capitalIn=[...CAPITAL_BASE];
+function capitalCard(q,r){
+  const C=r.capital;if(!C)return null;const title="Custo do capital (KVA)";
+  if(C.method==="none")return wide(title,"Sem número: "+capitalWhy(C.why)+".");
+  const body=el("div"),box=(i,l)=>field(l,el("input",{size:"6",inputmode:"decimal",value:capitalIn[i],oninput:e=>{capitalIn[i]=e.target.value;show();}}));
+  function show(){
+    const z=capitalScale(...capitalIn);if(!z)return body.replaceChildren(el("p",{class:"msg"},"Custo entre 0 e 100, e capital sobre RWA acima de 0 e até 100."));
+    const A=C.after,B=C.before,I=r.incremental,row=(n,f)=>[n,f(B),f(A),f(A)-f(B)],kva=x=>z.kva*(x[3]+x[4]),d=kva(A)-kva(B);
+    body.replaceChildren(el("p",{class:"sub",style:"margin:10px 0"},`Estes trades acrescentam ${compact(d)} de KVA (${perBp(d,r)}). Com ele, o total incremental vai de ${compact(tot(I))} a ${compact(tot(I)+d)}.`),
+      table(["R$","Antes","Depois","Incremental"],[row("KVA de contraparte",x=>z.kva*x[3]),row("KVA de CVA",x=>z.kva*x[4]),row("KVA",kva),row("Capital consumido hoje",x=>z.k*(x[1]+x[2])),row("Exposição regulatória hoje (EAD)",x=>x[0])]));
+  }
+  show();
+  return wide(title,`${C.method==="addon"?"Exposição pelo SA-CCR simplificado":"Exposição só pela EPE ("+capitalWhy(C.why)+"), que tende a dar capital menor"}. O capital de CVA supõe que este é o único cliente do banco: com os outros, ele diversifica e cai`,el("div",{class:"form"},box(0,"Custo do capital (% a.a.)"),box(1,"Capital / RWA (%)")),body,el("p",{class:"sub"},capitalNote));
+}
 function cdsCard(q,r){
   const K=r.credits||[],I=r.incremental,together=(r.scenarios||[]).find(s=>s.name.startsWith("Referência nunca"));
   return K.length?named("cds",wide("CDS destes trades",together?`Do CVA incremental de ${compact(I[0])}, ${compact(I[0]-together.value[0])} vêm da chance de a referência quebrar junto com o cliente (wrong-way risk). O resto vem da variação do spread. O PFE não inclui a quebra da referência: veja “Se ela quebrar hoje”, o que o CDS passa a valer`:null,
@@ -156,7 +171,7 @@ function detail(q){
       table(["Commodity","Futuro US$","Correlação usada","Futuro do quanto","Com +10 pontos","Com −10 pontos"],G.filter(c=>c.quanto).map(c=>[c.name,...[c.future_usd].map(nf(c.spot_usd<1?4:2).format),nf(0).format(c.corr_usd*100)+"%",...[c.quanto_future,c.quanto_future_up,c.quanto_future_dn].map(nf(c.spot_usd<1?4:2).format)]))):null,
     done?null:wide("Ajustar premissas","A cotação inteira é refeita, com e sem os trades novos. A taxa dos trades não muda",pend?null:el("div",{class:"form",style:"margin-bottom:10px"},field("Seu nome",who)),adjust()),
     wide("O que muda no netting set",r.existing_trades?`${r.netting_set}, rating ${r.rating}, ${r.existing_trades} trades hoje${r.csa?", com CSA":", sem CSA"}${r.default_fx_pct?`, dólar ${r.default_fx_pct>0?"+":""}${nf(1).format(r.default_fx_pct)}% no default do cliente`:""}. A diferença entre o incremental e o isolado é o efeito do netting. O pico do PFE pode não mudar e o trade consumir limite em outro prazo: veja o gráfico`:`Cliente novo, rating ${r.rating}${r.csa?", com CSA":", sem CSA"}`,r.csa_terms?el("p",{class:"sub",style:"margin-bottom:6px"},csaText(r.csa_terms)):null,matrix("",cols.map(([name,v,p])=>({name,v,p,total:name==="Incremental"})),[...M.map((n,i)=>({name:n,plain:1,get:q=>q.v[i]})),{name:"Total",plain:1,get:q=>tot(q.v)},{name:"Pico do PFE",plain:1,get:q=>q.p},...(lim?[{name:"Uso do limite",plain:1,get:q=>pct(usage(q.p))}]:[])])),
-    stressCard(q,r),jumpCard(q,r)||named("jump",el("span")),
+    capitalCard(q,r),stressCard(q,r),jumpCard(q,r)||named("jump",el("span")),
     card("Gregas do XVA, somadas","O que os trades acrescentam, R$ por choque em todos os prazos de uma vez",null,[["Fator","Choque",...M,"Total"],Object.entries(agg).map(([k,v])=>{const[a,b]=k.split("|");return[["credit","own_credit","borrow","lend","col_rec","col_post"].includes(a)?(b.startsWith("ref ")?"Terceiro "+b.slice(4):"Spread"):a==="spot_vol"&&G.some(c=>c.pair===b)?factor(b).replace("US$","R$"):a==="future"?slope(b):factor(b),kinds[a],...v,tot(v)];}).filter(x=>x.slice(2).some(v=>Math.abs(v)>=.005))],{wide:true}),
     timeCard(q,r),history));
   return out;

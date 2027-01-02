@@ -21,6 +21,7 @@
 #include <chrono>
 #include <utility>
 
+#include "qf/xasset/capital_view.hpp"
 #include "qf/xasset/wrong_way.hpp"
 
 namespace qf::xa::gmc {
@@ -198,6 +199,7 @@ struct Quote {
     std::vector<double> t, epe_before, epe_after, ene_before, ene_after, pfe_before, pfe_after, pfe_alone;
     std::vector<ShockResult> scenarios;
     JumpLadder jumps_before, jumps_after;  // o netting set sem e com os trades novos
+    CapitalRow capital_before, capital_after;  // idem. Como se o netting set fosse a única contraparte do banco: sem diversificação no CVA
 };
 
 // Um perfil por data de exposição, só nos meses: a grade do CSA pode ter outras datas no meio
@@ -327,6 +329,10 @@ inline Quote price_quote(const Snapshot& market, RatedSet existing_set, const st
     }
     const SetRun a = official(with);
     o.after = a.v;
+    o.capital_after = capital_rows(market, {{&with, &a}})[0];
+    if (b) {  // os dois pelo mesmo método: senão a diferença misturaria trade e método
+        o.capital_before = capital_rows(market, {{&set, &*b}}, o.capital_after.method == "epe")[0];
+    }
     o.sens_after = sensitivity_rows(a.engine, a.r);
     o.timing.greeks += lap();
 

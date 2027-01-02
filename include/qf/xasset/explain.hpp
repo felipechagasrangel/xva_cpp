@@ -139,6 +139,7 @@ struct Snapshot {
     StepCurve col_rec = flat_curve(0.0), col_post = flat_curve(0.0);
     std::vector<Book> books;
     OfficialFixings fixings;  // os publicados até hoje. Vazio: o fixing de um dia é o spot do fechamento
+    std::map<std::string, SupervisoryClass> asset_classes;  // para o capital: a classe dos ativos que não são câmbio nem commodity
     std::map<std::string, double> pfe_limit;  // limite de PFE por netting set (cadastro de crédito)
 };
 

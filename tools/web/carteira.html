@@ -15,7 +15,7 @@
 /*LIB*/
 const DATA = /*DATA*/null;
 const M=[["cva","CVA","--s1"],["dva","DVA","--s2"],["fva","FVA","--s3"],["colva","ColVA","--s4"]],D=DATA.dates;
-const state={date:D.at(-1),book:DATA.books[0],measure:"total",ns:"*",tab:"geral",dv:"band"};
+const state={date:D.at(-1),book:DATA.books[0],measure:"total",ns:"*",tab:"geral",dv:"band",custo:CAPITAL_BASE[0],cap:CAPITAL_BASE[1]};
 const fromHash=()=>{for(const kv of location.hash.slice(1).split("&")){const[k,v]=kv.split("=").map(decodeURIComponent);if(k in state&&v)state[k]=v;}};fromHash();
 const save=()=>history.replaceState(null,"","#"+Object.entries(state).map(kv=>kv.map(encodeURIComponent).join("=")).join("&"));
 const tot=v=>v.cva-v.dva+v.fva+v.colva,mv=v=>state.measure==="total"?tot(v):v[state.measure];
@@ -200,11 +200,24 @@ function tempo(){
       card("Quanto resta","Parte do "+mName()+" de hoje que vem depois de cada data, R$",()=>lines({x:grid,unit:"R$",series:[{name:mName(),color:color(),y:rest,area:1}]}),[["Daqui a","Resta"],grid.map((t,i)=>[yr(t),rest[i]])])),
     el("p",{class:"note"},"É a liberação esperada se nada mudar e ninguém quebrar. Não inclui o juro sobre o saldo do XVA nem trades novos.")];
 }
+// KVA: custo do capital que cada netting set consome. s.cap: [método, motivo, EAD, capital CCR, capital CVA, KVA CCR, KVA CVA, KVA CVA sozinho]
+function capital(){
+  const now=chosen().filter(s=>s.cap);if(!now.length)return[el("p",{class:"note"},"Esta rodada foi gravada antes do cálculo de capital. Refaça a rodada (demo_carteiras) e carregue o banco para usar esta aba.")];
+  const box=(k,l)=>el("label",{},l,el("input",{size:"6",inputmode:"decimal",value:state[k],onchange:e=>{state[k]=e.target.value;draw();}})),form=el("div",{class:"form",style:"margin-bottom:14px"},box("custo","Custo do capital (% a.a.)"),box("cap","Capital / RWA (%)")),z=capitalScale(state.custo,state.cap);
+  if(!z)return[form,el("p",{class:"note",role:"alert"},"Custo entre 0 e 100, e capital sobre RWA acima de 0 e até 100.")];
+  const ok=now.filter(s=>s.cap[0]!=="none"),none=now.filter(s=>s.cap[0]==="none"),epe=ok.filter(s=>s.cap[0]==="epe"),K=s=>z.k*(s.cap[3]+s.cap[4]),V=s=>z.kva*(s.cap[5]+s.cap[6]),S=(f,a=ok)=>sum(a,f),p=prev(),old=p?chosen(p).filter(s=>s.cap&&s.cap[0]!=="none"):[];
+  const rows=[...ok].sort((a,b)=>V(b)-V(a)).map(s=>({name:s.id,s:[s],one:s})),T={name:"Total",s:ok,total:true},col=(name,f,o={})=>({name,...o,get:r=>S(f,r.s)});
+  return[form,el("div",{class:"tiles"},tile("KVA",compact(S(V)),old.length?["contra "+dm(p)+": ",delta(S(V)-S(V,old))]:"até o vencimento",true),tile("XVA total + KVA",compact(S(s=>tot(s.v)+V(s))),"XVA: "+compact(S(s=>tot(s.v)))),tile("Capital consumido hoje",compact(S(K)),`contraparte ${compact(S(s=>z.k*s.cap[3]))} · CVA ${compact(S(s=>z.k*s.cap[4]))}`),tile("RWA hoje",compact(S(K)*z.rwa),"capital ÷ "+nf(1).format(100/z.rwa)+"%")),
+    el("div",{class:"grid"},card("Quem consome capital","KVA por netting set, R$",()=>[legend([["Contraparte",css("--s1")],["CVA",css("--s2")]]),bars({w:1100,cats:rows.map(r=>r.name),every:1,unit:"R$",series:[{name:"Contraparte",color:css("--s1"),y:rows.map(r=>z.kva*r.one.cap[5])},{name:"CVA",color:css("--s2"),y:rows.map(r=>z.kva*r.one.cap[6])}]})],[["Netting set","Contraparte","CVA"],rows.map(r=>[r.name,z.kva*r.one.cap[5],z.kva*r.one.cap[6]])],{wide:true}),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por netting set"),el("p",{class:"sub"},"R$. EAD é a exposição regulatória de hoje. O KVA de CVA já tem a diversificação entre todas as contrapartes do banco"))),matrix("Netting set",[...rows,T],[{name:"Rating",plain:1,get:r=>r.one?r.one.rating:null},{name:"CSA",plain:1,get:r=>r.one?(r.one.csa?"com":"sem"):null},col("EAD",s=>s.cap[2],{plain:1}),col("Capital hoje",K,{plain:1}),col("KVA contraparte",s=>z.kva*s.cap[5]),col("KVA CVA",s=>z.kva*s.cap[6]),col("KVA CVA, se sozinho",s=>z.kva*s.cap[7],{plain:1}),col("KVA",V),col("XVA total",s=>tot(s.v),{plain:1}),{name:"Exposição por",plain:1,get:r=>r.one?(r.one.cap[0]==="addon"?"SA-CCR":"EPE"):null}])),
+      D.length>1?card("KVA no tempo",(state.ns==="*"?bookName():state.ns)+", R$. Clique num ponto para ir à data",()=>dateLines({dates:D,at:D.indexOf(state.date),onpick:t=>{state.date=t;draw();},series:[{name:"KVA",color:css("--ink2"),y:D.map(t=>{const a=chosen(t).filter(s=>s.cap&&s.cap[0]!=="none");return a.length?S(V,a):null;})}]}),[["Data","KVA"],D.map(t=>{const a=chosen(t).filter(s=>s.cap&&s.cap[0]!=="none");return[dm(t,1),a.length?S(V,a):null];})],{wide:true}):null),
+    epe.length?el("p",{class:"note"},`Exposição só pela EPE, que tende a dar capital menor que o do SA-CCR: ${epe.map(s=>`${s.id} (${capitalWhy(s.cap[1])})`).join("; ")}.`):null,none.length?el("p",{class:"note",role:"alert"},`Fora dos totais: ${none.map(s=>`${s.id} (${capitalWhy(s.cap[1])})`).join("; ")}.`):null,el("p",{class:"note"},capitalNote)];
+}
 function posicoes(){
   const now=chosen(),p=prev(),old=new Set(p?sets(p).flatMap(s=>s.trades.map(t=>t[0])):[]);
   return[card("Posições","Trades vivos em "+dm(state.date,1),null,[["Trade","Netting set","Produto","Notional","Prazo (anos)","Entrou hoje"],now.flatMap(s=>s.trades.map(t=>[t[0],s.id,t[1],compact(t[2]),nf(2).format(t[3]),p&&!old.has(t[0])?"sim":""]))],{wide:true})];
 }
-const tabs=[["geral","Visão geral",geral],["sens","Sensibilidades",sens],["exposicao","Exposição e limites",exposicao],["fluxos","Fluxos",fluxos],["estresse","Estresse",estresse],["bolsa","Bolsa",bolsa],["ftp","FTP",ftp],["tempo","No tempo",tempo],["posicoes","Posições",posicoes]];
+const tabs=[["geral","Visão geral",geral],["sens","Sensibilidades",sens],["exposicao","Exposição e limites",exposicao],["fluxos","Fluxos",fluxos],["estresse","Estresse",estresse],["bolsa","Bolsa",bolsa],["ftp","FTP",ftp],["capital","Capital",capital],["tempo","No tempo",tempo],["posicoes","Posições",posicoes]];
 // Ao vivo, sensibilidades, exposição e trades vêm por data e carteira, quando a tela precisa deles
 let failed="";
 function missing(){

@@ -56,6 +56,7 @@ public:
             StepCurve h{{1, 3, 5}, {}};
             for (double k : {0.7, 0.9, 1.1, 1.25}) h.values.push_back(level[r] * k);
             s_.hazard[kRatings[r]] = h;
+            s_.asset_classes["EQ1"] = SupervisoryClass::Equity;
         }
         s_.own.hazard = StepCurve{{1, 3, 5}, {0.010, 0.013, 0.016, 0.018}};
         s_.fund.borrow = StepCurve{{1, 3, 5}, {0.008, 0.010, 0.012, 0.013}};

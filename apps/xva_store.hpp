@@ -17,6 +17,7 @@
 #include <type_traits>
 
 #include "qf/xasset/explain.hpp"
+#include "qf/xasset/capital_view.hpp"
 #include "qf/xasset/views.hpp"
 
 namespace xva_store {
@@ -108,6 +109,7 @@ struct SetViews {
     std::vector<ProfileRow> profile;
     std::vector<StressRow> stress;
     std::vector<JumpRow> jumps;
+    CapitalRow capital;
 };
 // n dias úteis depois de `date`. Como as datas do demo, só pula fim de semana: no trabalho, use o calendário real
 inline std::string pay_date(const std::string& date, int n) {
@@ -167,6 +169,7 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
     Table fp(root, "funding_profile", d, b.id, "netting_set,t0,t1,need,excess");
     Table st(root, "stress", d, b.id, "netting_set,scenario,mtm,cva,dva,fva,colva");
     Table ju(root, "default_jumps", d, b.id, "netting_set,jump,cva,loss,official");
+    Table ca(root, "capital", d, b.id, "netting_set,method,why,ead,k_ccr,k_cva,ccr,cva,cva_alone");
     Table li(root, "limits", d, b.id, "netting_set,pfe_limit");
     std::map<std::string, double> notional;
     for (const auto& p : b.positions) notional[p.trade] = p.notional;
@@ -188,9 +191,14 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         for (const auto& p : b.views[n].profile) pr.row(id, p.t0, p.t1, p.v[0], p.v[1], p.v[2], p.v[3]), fp.row(id, p.t0, p.t1, p.need, p.excess);
         for (const auto& x : b.views[n].stress) st.row(id, x.scenario, x.mtm, x.v[0], x.v[1], x.v[2], x.v[3]);
         for (const auto& x : b.views[n].jumps) ju.row(id, x.size, x.cva, x.loss, x.official ? 1 : 0);
+        if (const CapitalRow& q = b.views[n].capital; !q.set.empty()) {
+            std::string why = q.why;
+            std::replace(why.begin(), why.end(), ',', ';');
+            ca.row(id, q.method, why, q.ead, q.k_ccr, q.k_cva, q.ccr, q.cva, q.cva_alone);
+        }
         if (const auto it = s.pfe_limit.find(id); it != s.pfe_limit.end()) li.row(id, it->second);
     }
-    cf.save(), pr.save(), fp.save(), st.save(), ju.save(), li.save();
+    cf.save(), pr.save(), fp.save(), st.save(), ju.save(), ca.save(), li.save();
     std::size_t extra = 0;
     if (!previous_date.empty()) {
         Table xp(root, "explain", d, b.id, "netting_set,step,effect,factor,measure,actual,predicted,convexity");
@@ -218,7 +226,7 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         mv.save();
     }
     Table ru(root, "runs", d, b.id, "schema,previous_date,n_paths,seed,grid,pfe_quantile,mta_smooth,seconds_official,seconds_explain,explain_runs,va_vols,pfe_vols");
-    ru.row(7, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
+    ru.row(8, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
            cfg.mta_smooth, b.seconds_official, b.seconds_explain, extra, s.market.vol_source, s.pfe ? s.pfe->vol_source : s.market.vol_source);
     ru.save();
 }

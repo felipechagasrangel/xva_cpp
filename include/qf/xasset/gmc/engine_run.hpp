@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "qf/threads.hpp"
+#include "qf/xasset/gmc/capital.hpp"
 #include "qf/xasset/gmc/engine_tape.hpp"
 
 namespace qf::xa::gmc {
@@ -374,6 +375,7 @@ inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode,
     }
     r.cva = x.total.cva, r.dva = x.total.dva, r.colva = x.total.colva;
     r.fca = x.total.fca, r.fba = x.total.fba, r.fva = x.total.fva();
+    r.kva = kva(r, book_, mkt_, s0, xva_curves(), cfg_.capital);
     auto se = [&](double s1, double s2) {
         return nd > 1 ? std::sqrt(std::max(s2 / nd - (s1 / nd) * (s1 / nd), 0.0) / (nd - 1.0)) : 0.0;
     };

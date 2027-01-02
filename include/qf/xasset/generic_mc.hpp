@@ -62,7 +62,7 @@
 //  Sinal do ColVA: + é custo. Pagamos s_rec sobre o que recebemos; ganhamos s_post sobre o que
 //  entregamos (spreads sobre a taxa do numerário). survival_weighting = false: w = 1 em todos.
 //  Padrões: crédito próprio com hazard 0 (Q_B = 1, DVA = 0), F = V e ColVA = 0.
-//  Fora daqui: MVA (próximo passo opcional: exige a IM futura, por SIMM ou AMC) e KVA.
+//  Fora daqui: MVA (próximo passo opcional: exige a IM futura, por SIMM ou AMC). O KVA está em gmc/capital.hpp, fora do total.
 //
 //  Opção: a variância é a do FORWARD (ativo + juros dos dois lados). Na europeia é exata no esquema; sobre a média, em US$ e
 //  no quanto, entra pela tabela RateCov. Forward de ativo com drift
@@ -72,6 +72,7 @@
 #include "qf/xasset/gmc/trades.hpp"
 #include "qf/xasset/gmc/config.hpp"
 #include "qf/xasset/gmc/results.hpp"
+#include "qf/xasset/gmc/capital.hpp"
 #include "qf/xasset/gmc/engine_types.hpp"
 #include "qf/xasset/gmc/engine.hpp"
 #include "qf/xasset/gmc/engine_work.hpp"

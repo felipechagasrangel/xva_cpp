@@ -283,7 +283,7 @@ O aviso da seção 5 vale aqui, e com mais força. Vega de CVA para a escala da 
 | **ColVA** (remuneração do colateral) | **Sim** (`col_spread_rec`, `col_spread_post`) | Não | **Sim** (função de `C`) |
 | **PFE** (medida de limite, não é preço) | **Sim** | **Sim** | **Sim** (`max(V − C, 0)`) |
 | **MVA** (custo de financiar IM segregada) | Não: próximo passo opcional | Não | — |
-| **KVA** (custo de capital regulatório) | Não | Não | — |
+| **KVA** (custo de capital regulatório) | Sim, sem gregas ([kva.md](kva.md)) | Não | reintegra os perfis |
 
 **Pesos** (`survival_weighting = true`): CVA leva `Q_B`; DVA, `Q_C`; FVA por netting set e ColVA, `Q_C · Q_B`; FVA no líquido do portfólio, só `Q_B`. Com `false`, todos valem 1. O padrão do crédito próprio é hazard zero, ou seja, `Q_B = 1` e DVA = 0.
 

@@ -210,6 +210,12 @@ inline void write_report(const std::string& path, const GenericEngine& e, const 
             w.key("fva") = h.fva;
             w.key("colva") = h.colva;
             w.key("total") = h.total();
+            if (!h.kva.sets.empty()) {
+                w.key("kva") = h.kva.total();
+                w.key("kva_ccr") = h.kva.ccr;
+                w.key("kva_cva") = h.kva.cva;
+                w.key("total_with_kva") = h.total_with_kva();
+            }
             w.key("cva_se") = h.cva_se;
             w.key("dva_se") = h.dva_se;
             w.key("fva_se") = h.fva_se;
@@ -220,6 +226,24 @@ inline void write_report(const std::string& path, const GenericEngine& e, const 
             auto o = w.object();
             w.key("t") = std::vector<double>(h.t.begin(), h.t.end() - 1);  // sem o fim do último intervalo
             w.key("t_pfe") = h.t_pfe;
+        }
+        if (!h.kva.sets.empty()) {
+            const auto& c = e.config().capital;
+            w.key("capital");
+            auto o = w.object();
+            w.key("cost") = c.cost;
+            w.key("ratio") = c.ratio;
+            w.key("method") = c.method == CapitalMethod::AddOn ? "addon" : "epe";
+            w.key("netting_sets");
+            auto a = w.array();
+            for (const auto& s : h.kva.sets) {
+                auto q = w.object();
+                w.key("id") = s.id;
+                w.key("ccr") = s.ccr;
+                w.key("cva") = s.cva;
+                w.key("k_ccr") = s.k_ccr;
+                w.key("k_cva") = s.k_cva;
+            }
         }
         groups(w, e);
         profiles(w, h);

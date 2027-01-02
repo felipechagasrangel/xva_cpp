@@ -48,7 +48,7 @@ Nenhuma das duas é verdade. Os XVAs são as correções:
 | **FCA** (funding cost) | captar o caixa que a operação consome custa CDI + s_b | custo |
 | **FBA** (funding benefit) | aplicar o caixa que a operação gera rende CDI + s_l | benefício |
 | FVA = FCA − FBA | | |
-| KVA, MVA, ColVA | capital, margem inicial, remuneração do colateral | ColVA: em `generic_mc.hpp` ([adjoint_hibrido.md §6](adjoint_hibrido.md)); KVA e MVA: fora do escopo |
+| KVA, MVA, ColVA | capital, margem inicial, remuneração do colateral | ColVA: em `generic_mc.hpp` ([adjoint_hibrido.md §6](adjoint_hibrido.md)); KVA: [kva.md](kva.md); MVA: fora do escopo |
 
 ```
 valor ajustado = V(0) − CVA + DVA − FCA + FBA

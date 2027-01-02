@@ -1,4 +1,4 @@
-// jumpView de tools/web/base.js: direção, CVA por ponto e CVA de wrong-way risk. Roda no ctest, se houver node.   node tests/jump_view.js
+// jumpView e capitalScale de tools/web/base.js: direção, CVA por ponto e CVA de wrong-way risk. Roda no ctest, se houver node.   node tests/jump_view.js
 "use strict";
 const fs = require("fs"), path = require("path");
 const lib = fs.readFileSync(path.join(__dirname, "../tools/web/base.js"), "utf8"), a = lib.indexOf("function jumpView"), b = lib.indexOf("const jumpName");
@@ -13,5 +13,9 @@ v = jumpView([...J.slice(0, 4).map(r => [...r.slice(0, 3), 0]), [.15, 165, 11, 1
 v = jumpView(J.map(r => [r[0], 300 - r[1], 0, r[3]])); check(v.dir === "right-way" && near(v.point, -4), "right-way");
 v = jumpView(J.map(r => [r[0], 77, 3, r[3]])); check(v.dir === "neutro" && v.charge === 0 && v.point === 0, "sem dolar: neutro");
 check(jumpView([]) === null && jumpView(undefined) === null, "rodada antiga: sem escada");
+const c = lib.indexOf("const capitalScale"), d = lib.indexOf("const CAPITAL_BASE"), scale = new Function(lib.slice(c, d) + "return capitalScale;")();
+let z = scale("10", "8"); check(near(z.kva, 1) && near(z.k, 1) && near(z.rwa, 12.5), "capital: na base, nada muda");
+z = scale("12", "10,5"); check(near(z.kva, 1.2 * 10.5 / 8) && near(z.k, 10.5 / 8) && near(z.rwa * 10.5, 100), "capital: proporcional ao custo e ao capital, com virgula");
+check(scale("0", "8").kva === 0 && [["", "8"], ["x", "8"], ["10", "0"], ["-1", "8"]].every(q => scale(...q) === null), "capital: custo zero vale, e entrada invalida e recusada");
 console.log(bad.join("; ") || "ok");
 process.exit(bad.length ? 1 : 0);

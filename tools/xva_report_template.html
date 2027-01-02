@@ -34,9 +34,16 @@ function pgResumo(){
   const se=x=>"erro padrão "+fmt(x);
   return[el("div",{class:"tiles"},T("Total a deduzir de V(0)",compact(s.total),"CVA − DVA + FVA + ColVA, em R$",true),T("CVA",compact(s.cva),se(s.cva_se)),T("− DVA",compact(-s.dva),se(s.dva_se)),T("BCVA",compact(s.bcva),"CVA − DVA"),
     T("FVA",compact(s.fva),`FCA ${compact(s.fca)} · FBA ${compact(s.fba)}`),T("ColVA",compact(s.colva),se(s.colva_se)),
+    s.kva!=null?T("KVA",compact(s.kva),`CCR ${compact(s.kva_ccr)} · CVA ${compact(s.kva_cva)}. Fora do total`):null,s.kva!=null?T("Total com KVA",compact(s.total_with_kva),"custo econômico, não contábil"):null,
     T("Só XVA",secs(m.seconds_xva),"sem deltas"),T("Híbrido",secs(m.seconds_hybrid),share(m.seconds_hybrid,m.seconds_xva)+" o tempo só do XVA"),
     b?T("Ganho sobre o bump",nf(0).format(b.seconds/m.seconds_hybrid)+"×","tempo do bump projetado"):null,T("Pico de RAM",nf(0).format(m.ram_bytes/1048576)+" MB","até o híbrido")),
-    el("div",{class:"grid"},card("Do CVA ao total","Cada barra parte de onde a anterior parou",waterfall,[["Parcela","R$"],[["CVA",s.cva],["− DVA",-s.dva],["+ FCA",s.fca],["− FBA",-s.fba],["+ ColVA",s.colva],["Total",s.total]]],{wide:true}),perSet())];
+    el("div",{class:"grid"},card("Do CVA ao total","Cada barra parte de onde a anterior parou",waterfall,[["Parcela","R$"],[["CVA",s.cva],["− DVA",-s.dva],["+ FCA",s.fca],["− FBA",-s.fba],["+ ColVA",s.colva],["Total",s.total]]],{wide:true}),perSet(),capitalCard())];
+}
+// Capital que a carteira pede em cada data, trazido a hoje
+function capitalCard(){
+  const C=R.capital;if(!C)return null;const t=R.timeline.t,add=k=>t.map((_,i)=>C.netting_sets.reduce((a,n)=>a+n[k][i],0)),a=add("k_ccr"),b=add("k_cva"),p=x=>nf(1).format(100*x)+"%";
+  return card("Capital ao longo do tempo",`R$, trazido a hoje. Custo de ${p(C.cost)} ao ano, capital de ${p(C.ratio)} do RWA, exposição por ${C.method==="addon"?"SA-CCR simplificado":"EPE"}`,()=>[legend([["Contraparte",css("--s1"),1],["CVA",css("--s2"),1]]),lines({x:t,series:[{name:"Contraparte",color:css("--s1"),y:a},{name:"CVA",color:css("--s2"),y:b}],unit:"R$",w:1100})],
+    [["Anos","Contraparte","CVA"],t.map((x,i)=>[x,a[i],b[i]])],{wide:true});
 }
 function perSet(){
   const ns=R.netting_sets,own=R.meta.funding_scope==="netting_set",fv=n=>own?(R.funding.find(f=>f.id===n.id)||{}).fva:null;

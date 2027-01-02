@@ -159,6 +159,10 @@ function jumpView(J){
   const now=J.find(r=>r[3]),none=J.find(r=>r[0]===0),up=J.findIndex(r=>r[0]>now[0]),i=up<0?J.length-2:Math.max(0,up-1),a=J[i],b=J[i+1],point=(b[1]-a[1])/((b[0]-a[0])*100);
   return{now,none,point,charge:now[1]-none[1],at:x=>J.find(r=>Math.abs(r[0]-x)<1e-9),dir:Math.abs(point)<1e-9*Math.max(1,Math.abs(now[1]))?"neutro":point>0?"wrong-way":"right-way"};
 }
+// Capital: os números vêm com custo de 10% ao ano e capital de 8% do RWA, e são proporcionais aos dois
+const capitalScale=(cost,ratio)=>{const c=+String(cost).replace(",","."),r=+String(ratio).replace(",",".");return c>=0&&c<=100&&r>0&&r<=100&&String(cost).trim()!==""?{kva:c/10*r/8,k:r/8,rwa:100/r}:null;};
+const CAPITAL_BASE=["10","8"],capitalWhy=w=>[["media","média"],["razao","razão"],["credito","crédito"],["regulatoria","regulatória"]].reduce((s,[a,b])=>s.replace(a,b),w);
+const capitalNote="Pesos do padrão de Basileia para empresas, a confirmar com a área de capital. O KVA não entra no XVA total: é custo econômico, e não ajuste contábil.";
 const jumpName=x=>x===0?"sem salto":(x>0?"+":"−")+nf(Number.isInteger(Math.round(x*1e6)/1e4)?0:1).format(Math.abs(x)*100)+"%";
 const dateLines=o=>sized(()=>drawDates(o));
 function drawDates(o){  // {dates, series:[{name,color,y}], at, unit}

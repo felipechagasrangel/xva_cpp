@@ -2,6 +2,9 @@
 // CONFIGURAÇÃO do Monte Carlo, funding e crédito próprio, e o vetor de estado (que é também o do gradiente).
 
 #include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "qf/xasset/gmc/trades.hpp"
@@ -45,6 +48,23 @@ enum class FundingScope { NettingSet, Portfolio };
 // Colateral no FVA. None: F = V. FromCsa: F = V - C_fund, conforme Csa::rehypothecation.
 enum class FundingCollateral { None, FromCsa };
 
+// CAPITAL (KVA, capital.hpp). Desligado com cost = 0.
+enum class CapitalMethod { Epe, AddOn };  // EAD: proxy pela EPE, ou SA-CCR simplificado
+enum class SupervisoryClass { Fx, Equity, Commodity };  // ação de uma empresa; commodity que não é energia elétrica
+struct CapitalWeights {
+    double ccr = 0.0, cva = 0.0;  // peso de risco do crédito de contraparte e o do CVA
+    std::optional<CapitalMethod> method;  // sem valor: o de CapitalTerms
+};
+struct CapitalTerms {
+    double cost = 0.0;    // gamma: retorno exigido sobre o capital, ao ano, acima do que ele já rende
+    double ratio = 0.08;  // capital exigido / RWA. Com os adicionais de capital, mais
+    double alpha = 1.4;
+    CapitalMethod method = CapitalMethod::Epe;
+    std::vector<CapitalWeights> weights;              // um por netting set
+    std::map<std::string, SupervisoryClass> classes;  // só em AddOn: a classe de cada ativo da carteira
+    double cva_rho = 0.5, cva_scale = 0.65;           // BA-CVA reduzido
+};
+
 struct GenericConfig {
     std::size_t n_paths = 2000;  // cenários (com antithetic, metade é o par -Z; precisa ser par)
     std::uint64_t seed = 20261225;
@@ -83,6 +103,7 @@ struct GenericConfig {
     // O câmbio fixa num dia e só é pago depois (média, NDF), e os juros andam junto com ele nesse intervalo (asiaticas.md §2).
     // false: o termo puro de cada dia
     bool fixing_lag = true;
+    CapitalTerms capital;            // KVA. Não entra em GenericResult::total()
     bool path_values = false;        // guarda os VAs de cada cenário em GenericResult::paths (para percentis)
     std::vector<std::size_t> trace;  // cenários a registrar durante run() (depuração)
 };

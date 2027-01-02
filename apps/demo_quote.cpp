@@ -1008,6 +1008,14 @@ static int run(int argc, char** argv) {
                 va(w, "value", v);
             }
         }
+        {
+            w.key("capital");
+            auto c = w.object();
+            w.key("cost") = kCapitalCost, w.key("ratio") = kCapitalRatio;
+            w.key("method") = q.capital_after.method, w.key("why") = q.capital_after.why;
+            for (const auto& [name, x] : {std::pair{"before", &q.capital_before}, std::pair{"after", &q.capital_after}})
+                w.key(name) = std::vector<double>{x->ead, x->k_ccr, x->k_cva, x->ccr, x->cva};
+        }
         if (part == "all") scenarios(w, q.scenarios), jumps(w, q.jumps_before, q.jumps_after);
         const auto done = std::chrono::steady_clock::now();
         auto span = [](auto from, auto to) { return std::chrono::duration<double>(to - from).count(); };

@@ -65,6 +65,14 @@ def same_len(v, n, what):
 def check_report(d):
     s, t, tp = d["summary"], d["timeline"]["t"], d["timeline"]["t_pfe"]
     close(s["cva"] - s["dva"] + s["fca"] - s["fba"] + s["colva"], s["total"], "cascata nao fecha no total")
+    if "capital" in d:
+        q = d["capital"]["netting_sets"]
+        close(sum(n["ccr"] for n in q), s["kva_ccr"], "KVA de CCR por netting set")
+        close(sum(n["cva"] for n in q), s["kva_cva"], "KVA de CVA por netting set")
+        close(s["total"] + s["kva_ccr"] + s["kva_cva"], s["total_with_kva"], "total com KVA")
+        for n in q:
+            same_len(n["k_ccr"], len(t), f"{n['id']}.k_ccr")
+            same_len(n["k_cva"], len(t), f"{n['id']}.k_cva")
     for k in ("cva", "dva", "colva"):
         close(sum(n[k] for n in d["netting_sets"]), s[k], f"soma dos netting sets, {k}")
     close(sum(f["fva"] for f in d["funding"]), s["fva"], "soma dos conjuntos de funding")

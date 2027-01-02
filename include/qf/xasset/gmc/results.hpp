@@ -54,11 +54,26 @@ struct PathDump {
     bool operator==(const PathDump&) const = default;
 };
 
+struct KvaSet {
+    std::string id;
+    std::vector<double> ead, k_ccr, k_cva;  // E[D EAD] e E[D K] por data. k_cva: a parte de Euler, já com a sobrevivência do cliente
+    double ccr = 0.0, cva = 0.0;            // o KVA deste netting set
+    double cva_alone = 0.0;                 // o que o capital de CVA custaria se ele fosse a única contraparte
+    double total() const { return ccr + cva; }
+};
+struct KvaResult {
+    double ccr = 0.0, cva = 0.0;
+    std::vector<KvaSet> sets;  // vazio: desligado
+    double total() const { return ccr + cva; }
+};
+
 struct GenericResult {
     double cva = 0.0, dva = 0.0, fca = 0.0, fba = 0.0, fva = 0.0, colva = 0.0;
     double cva_se = 0.0, dva_se = 0.0, fva_se = 0.0, colva_se = 0.0;
     double bcva() const { return cva - dva; }
     double total() const { return cva - dva + fca - fba + colva; }  // a deduzir de V(0)
+    KvaResult kva;  // fora de total(): é custo econômico, e não ajuste contábil do preço
+    double total_with_kva() const { return total() + kva.total(); }
     std::vector<double> t;       // datas de exposição (a última posição é o fim do último intervalo)
     std::vector<double> t_pfe;
     std::vector<NettingSetResult> sets;

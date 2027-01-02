@@ -58,6 +58,16 @@ Só simula quem tem trade em dólar. Nos outros, nada muda.
 
 O pior rating da escala não tem degrau abaixo e fica onde está. Por isso alguns clientes mostram zero nesse cenário.
 
+## Capital
+
+Quanto capital cada netting set consome e quanto custa carregá-lo até o vencimento (KVA). Os campos de custo e de capital/RWA mudam os números na hora.
+
+- O KVA aparece **ao lado** do XVA total, e nunca dentro dele.
+- "KVA CVA" já tem a diversificação entre todas as contrapartes, mesmo com uma carteira só na tela. "Se sozinho" é sem ela.
+- "Exposição por" diz se foi SA-CCR simplificado ou só EPE. Um aviso embaixo diz o motivo de cada EPE.
+
+Contas e limites em [kva.md](../conceitos/kva.md#8-nas-telas). Tabela gravada: `capital`. Rodadas de antes dela mostram um aviso no lugar.
+
 ## No tempo
 
 O CVA é uma soma sobre as datas futuras: exposição × probabilidade de default no intervalo × LGD. A visão só não faz a última soma. O mesmo vale para DVA, FVA e ColVA.

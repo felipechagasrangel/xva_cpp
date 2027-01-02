@@ -54,6 +54,8 @@ struct Options {
     bool tape = true, mta_study = true, reuse = true, vega = false;
     double own_bp = 90.0, col_rec_bp = 10.0, col_post_bp = 5.0;  // spreads em bp ao ano
     Options() { cfg.funding_collateral = FundingCollateral::FromCsa; }
+    double kva_cost = 0.0, capital_ratio = 0.08;
+    bool kva_addon = false;
     long long dump = -1;
     std::string export_file, export_path_file;
 };
@@ -65,6 +67,7 @@ static void usage() {
         "        --own-spread BP (0: CVA unilateral)  --no-survival-weighting\n"
         "        --fva-collateral none|csa  --no-reuse  --col-spread-rec BP  --col-spread-post BP\n"
         "        --bumps N (fatores conferidos por bump)  --vega  --no-tape  --no-mta-study  --dump-path ID\n"
+        "        --kva GAMMA (ex.: 0.10)  --capital-ratio X (0.08)  --ead epe|addon\n"
         "        --mta-smooth W (0 a 1; 0 = pathwise)  --mta-method boundary|trigger\n"
         "        --export ARQ.json  --export-path ID ARQ.json  (depois: py tools/plot_xva.py ARQ.json)\n");
 }
@@ -100,6 +103,13 @@ static Options parse(int argc, char** argv) {
             const std::string v = next();
             if (v != "none" && v != "csa") throw std::invalid_argument("--fva-collateral none|csa");
             o.cfg.funding_collateral = v == "csa" ? FundingCollateral::FromCsa : FundingCollateral::None;
+        }
+        else if (a == "--kva") o.kva_cost = std::stod(next());
+        else if (a == "--capital-ratio") o.capital_ratio = std::stod(next());
+        else if (a == "--ead") {
+            const std::string v = next();
+            if (v != "epe" && v != "addon") throw std::invalid_argument("--ead epe|addon");
+            o.kva_addon = v == "addon";
         }
         else if (a == "--no-tape") o.tape = false;
         else if (a == "--vega") o.vega = true;
@@ -362,10 +372,15 @@ static const char* csa_name(sample::CsaKind k) {
     return k == sample::CsaKind::None ? "none" : k == sample::CsaKind::Mta ? "mta" : "threshold";
 }
 
-static int run(const Options& o) {
+static int run(Options o) {
     title("1. Cenario");
     const auto mkt = sample::market(o.size);
     auto sets = sample::portfolio(o.size, o.csa);
+    o.cfg.capital.cost = o.kva_cost, o.cfg.capital.ratio = o.capital_ratio;
+    o.cfg.capital.method = o.kva_addon ? CapitalMethod::AddOn : CapitalMethod::Epe;
+    for (std::size_t n = 0; n < sets.size(); ++n) o.cfg.capital.weights.push_back(corporate_weights(n ? "BB" : "BBB"));  // ratings inventados
+    for (const auto& x : mkt.scalars)
+        o.cfg.capital.classes[x.name] = x.name == "USDBRL" ? SupervisoryClass::Fx : x.name[0] == 'E' ? SupervisoryClass::Equity : SupervisoryClass::Commodity;
     for (auto& s : sets) {
         if (s.csa) s.csa->rehypothecation = o.reuse;
         for (auto& t : s.trades)
@@ -450,7 +465,15 @@ static int run(const Options& o) {
     std::printf(" %-22s %16.2f %14.2f\n %-22s %16.2f %14.2f\n", "CVA", h.cva, h.cva_se, "- DVA", h.dva, h.dva_se);
     std::printf(" %-22s %16.2f %14.2f   (FCA %.2f - FBA %.2f)\n", "+ FVA", h.fva, h.fva_se, h.fca, h.fba);
     std::printf(" %-22s %16.2f %14.2f   (+ e custo)\n", "+ ColVA", h.colva, h.colva_se);
-    std::printf(" %-22s %16.2f %14s   a deduzir de V(0)\n\n", "= Total", h.total(), "");
+    std::printf(" %-22s %16.2f %14s   a deduzir de V(0)\n", "= Total", h.total(), "");
+    if (!h.kva.sets.empty()) {
+        std::printf(" %-22s %16.2f %14s   (CCR %.2f + CVA %.2f; gamma %.1f%%, capital %.1f%% do RWA, EAD por %s)\n", "+ KVA", h.kva.total(), "", h.kva.ccr, h.kva.cva,
+                    100.0 * o.cfg.capital.cost, 100.0 * o.cfg.capital.ratio, o.kva_addon ? "SA-CCR simplificado" : "EPE");
+        std::printf(" %-22s %16.2f %14s   o MVA ainda nao existe\n", "= Total com KVA", h.total_with_kva(), "");
+        for (std::size_t n = 0; n < h.kva.sets.size(); ++n)
+            std::printf("   %-20s %16.2f %14s   capital hoje: CCR %.0f + CVA %.0f\n", h.kva.sets[n].id.c_str(), h.kva.sets[n].total(), "", h.kva.sets[n].k_ccr[0], h.kva.sets[n].k_cva[0]);
+    }
+    std::printf("\n");
     char peak[32];
     std::snprintf(peak, sizeof peak, "PFE %g%% max", 100.0 * GenericConfig{}.pfe_quantile);
     std::printf(" %-10s %14s %14s %14s %14s\n", "", "CVA", "DVA", "ColVA", peak);

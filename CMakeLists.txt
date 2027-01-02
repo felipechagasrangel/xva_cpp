@@ -203,6 +203,12 @@ target_link_libraries(tests_asian PRIVATE aadmc)
 xva_apply_flags(tests_asian)
 add_test(NAME asian COMMAND tests_asian)
 
+# KVA: capital de contraparte e de CVA (docs/conceitos/kva.md)
+add_executable(tests_kva tests/test_kva.cpp)
+target_link_libraries(tests_kva PRIVATE aadmc)
+xva_apply_flags(tests_kva)
+add_test(NAME kva COMMAND tests_kva)
+
 # Perda no default do cliente e salto do dolar (docs/conceitos/salto_cambio_default.md, secao 8)
 add_executable(tests_wrong_way tests/test_wrong_way.cpp)
 target_link_libraries(tests_wrong_way PRIVATE aadmc)
