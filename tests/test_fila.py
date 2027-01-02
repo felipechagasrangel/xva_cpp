@@ -123,16 +123,20 @@ check(t["by"] == "calculadora-1" and t["wait"] > 0.9 and "by" not in desk.sales_
 check(desk.queue.fetch(desk.blobs["smile"]["blob"]) == SMILE.read_bytes(), "o arquivo grande foi para o deposito, e a mensagem so o aponta")
 
 # ---- a maquina cai no meio ----
-desk.base["paths"] = 60000
+# O site segura a primeira entrega: a calculadora fica parada com o pedido na mao, por mais rapido que seja o calculo
+held, release = threading.Event(), threading.Event()
+deliver = desk.queue.done
+desk.queue.done = lambda *_: (held.set(), release.wait(60)) and None
 q = desk.submit(ASK)["id"]
-until(lambda: desk.queue.running)
-time.sleep(0.3)
+got = until(held.is_set)
 old = crew.procs[0]
-check(status(desk, q) == "pricing" and old.poll() is None, "o calculo longo esta em andamento")
+check(got and status(desk, q) == "pricing" and desk.queue.running and old.poll() is None, "a calculadora esta com o pedido, e nada foi entregue")
 old.kill()
+old.wait(10)
+desk.queue.done = deliver  # o que ela tinha na mao se perde com ela
+release.set()
 until(lambda: status(desk, q) != "pricing", 90)
 check(status(desk, q) == "pending" and count(desk, q, "priced") == count(desk, q, "stressed") == 1 and crew.procs[0].pid != old.pid, "a calculadora morreu no meio: outra entrou, e o pedido foi refeito uma vez")
-desk.base["paths"] = 400
 
 # ---- repetido e atrasado ----
 again = {"date": desk.universe["date"], "quote": q, "version": 1, "part": "main", "result": {"falso": 1}, "took": 1.0}

@@ -32,6 +32,13 @@ Cada resultado é conferido de três formas: fórmula fechada (quando existe), A
 
 Depois, leia o código nesta ordem: `tape.hpp` → `number.hpp` → `engine.hpp` (função `mc_aad`) → `hull_white.hpp`.
 
+### O que é motor e o que é estudo
+
+- **Motor:** `include/qf/xasset/generic_mc.hpp`, a porta de entrada, e as partes em `gmc/`. É o que `calcular_carteira`, `demo_carteiras`, `demo_quote` e `demo_generic_mc` usam. `explain.hpp` e `book_io/` rodam em cima dele.
+- **Apoio do motor:** alguns headers fora de `gmc/`, como `netting.hpp` (CSA), `scenarios.hpp`, `market.hpp`, `brl_swaps.hpp` e as fórmulas de barreira, lookback e americana. Não são legado: sem eles o motor não compila.
+- **Trilha didática:** `qf/models/`, `qf/products/`, `qf/engine.hpp`, `xasset/xva.hpp`, `hjm.hpp` e `wwr.hpp`. São os modelos dos primeiros capítulos, e alguns servem de referência nos testes. Nenhum programa do motor depende deles.
+- **Nos dois papéis:** `hjm_mf.hpp` é capítulo de estudo e também a base da calibração (`hjm_calibration.hpp`).
+
 ## Estrutura
 
 ```
