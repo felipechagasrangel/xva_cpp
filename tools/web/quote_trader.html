@@ -87,10 +87,22 @@ function jumpCard(q,r){
 }
 // KVA incremental. before e after: [EAD, capital CCR, capital CVA, KVA CCR, KVA CVA], os dois pelo mesmo método
 const capitalIn=[...CAPITAL_BASE];
+// KVA e total com KVA na fileira dos VAs. Mudam junto com os campos do quadro de capital: paintKva
+let paintKva=()=>{};
+function kvaTiles(r){
+  const C=r.capital,a=el("div",{style:"display:contents"}),none=w=>a.replaceChildren(tile("KVA","–",w),tile("Total com KVA","–",""));
+  paintKva=()=>{
+    if(!C)return none("cotação gravada sem o KVA");if(C.method==="none")return none("sem número: "+capitalWhy(C.why));
+    const z=capitalScale(...capitalIn);if(!z)return none("custo ou capital/RWA inválido");
+    const f=x=>z.kva*(x[3]+x[4]),d=f(C.after)-f(C.before);
+    a.replaceChildren(tile("KVA",compact(d),perBp(d,r)+" · fora do total"),tile("Total com KVA",compact(tot(r.incremental)+d),"custo econômico, sem o MVA"));
+  };
+  paintKva();return a;
+}
 function capitalCard(q,r){
   const C=r.capital;if(!C)return null;const title="Custo do capital (KVA)";
   if(C.method==="none")return wide(title,"Sem número: "+capitalWhy(C.why)+".");
-  const body=el("div"),box=(i,l)=>field(l,el("input",{size:"6",inputmode:"decimal",value:capitalIn[i],oninput:e=>{capitalIn[i]=e.target.value;show();}}));
+  const body=el("div"),box=(i,l)=>field(l,el("input",{size:"6",inputmode:"decimal",value:capitalIn[i],oninput:e=>{capitalIn[i]=e.target.value;show();paintKva();}}));
   function show(){
     const z=capitalScale(...capitalIn);if(!z)return body.replaceChildren(el("p",{class:"msg"},"Custo entre 0 e 100, e capital sobre RWA acima de 0 e até 100."));
     const A=C.after,B=C.before,I=r.incremental,row=(n,f)=>[n,f(B),f(A),f(A)-f(B)],kva=x=>z.kva*(x[3]+x[4]),d=kva(A)-kva(B);
@@ -146,7 +158,7 @@ function detail(q){
   const E=r.exposure,peak=v=>v&&v.length?Math.max(...v):null,pk=[E.pfe_before,E.pfe_after,E.pfe_alone].map(peak),lim=r.pfe_limit||0,usage=v=>lim&&v!=null?100*v/lim:null,pct=v=>v==null?null:nf(0).format(v)+"%",over=lim&&pk[1]>lim;
   const Q=pctile(r.pfe_quantile),fresh=!r.existing_trades;
   const inc=(E.pfe_after||[]).map((v,i)=>v-E.pfe_before[i]),at=inc.indexOf(Math.max(...inc)),up=inc.length?{v:Math.max(0,inc[at]),t:E.t[at]}:null;
-  out.push(el("div",{class:"tiles"},tile("FVA incremental, média",compact(f.mean),`erro padrão ${fmt(f.std_error)} · ${perBp(f.mean,r)}`,true),tile("Total incremental",compact(tot(I)),"CVA − DVA + FVA + ColVA"),tile("CVA",compact(I[0]),"isolado: "+compact(r.alone[0])),tile("− DVA",compact(-I[1]),"isolado: "+compact(-r.alone[1])),tile("ColVA",compact(I[3]),"isolado: "+compact(r.alone[3])),mtmTile(r.mtm_new),...(up?[tile("Pico do PFE "+Q,compact(pk[1]),`antes: ${compact(pk[0])}${lim?` · ${pct(usage(pk[1]))} do limite`:""}`),tile("Maior aumento do PFE",compact(up.v),up.v>0?"em "+yr(up.t):"")]:[])));
+  out.push(el("div",{class:"tiles"},tile("FVA incremental, média",compact(f.mean),`erro padrão ${fmt(f.std_error)} · ${perBp(f.mean,r)}`,true),tile("Total incremental",compact(tot(I)),"CVA − DVA + FVA + ColVA, sem o MVA"),tile("CVA",compact(I[0]),"isolado: "+compact(r.alone[0])),tile("− DVA",compact(-I[1]),"isolado: "+compact(-r.alone[1])),tile("ColVA",compact(I[3]),"isolado: "+compact(r.alone[3])),tile("MVA","–","ainda não calculado na cotação"),kvaTiles(r),mtmTile(r.mtm_new),...(up?[tile("Pico do PFE "+Q,compact(pk[1]),`antes: ${compact(pk[0])}${lim?` · ${pct(usage(pk[1]))} do limite`:""}`),tile("Maior aumento do PFE",compact(up.v),up.v>0?"em "+yr(up.t):"")]:[])),el("p",{class:"note"},"O MVA está sem número porque a margem inicial que estes trades pediriam ainda não é calculada. O KVA não entra no total: a conta e as premissas estão em Custo do capital, abaixo."));
   const cols=[["Antes",r.before,pk[0]],["Depois",r.after,pk[1]],["Incremental",I,pk[1]-pk[0]],["Só os novos, isolados",r.alone,pk[2]]],sens=r.sensitivities;
   const kinds={curve:"+1 bp",future:"+1 bp a.a.",hazard:"hazard +1 bp",spot:"+1%",curve_vol:"vol +1%",spot_vol:"vol +1 pt",credit:"CDS +1 bp",own_credit:"nosso CDS +1 bp",borrow:"captação +1 bp",lend:"aplicação +1 bp",col_rec:"col. recebido +1 bp",col_post:"col. entregue +1 bp"},agg={};for(const x of sens){const k=x.kind+"|"+x.factor;agg[k]=(agg[k]||[0,0,0,0]).map((v,i)=>v+x.value[i]);}
   out.push(el("div",{class:"grid"},

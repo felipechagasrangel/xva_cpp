@@ -90,7 +90,9 @@ Todo trade tem o campo **Extingue se quebrar**: o próprio cliente ou um terceir
 | zero | 1.888 | 0 |
 | threshold zero, MTA de 500 mil | 5.976 | 5.692 |
 
-**Custo do capital (KVA)** aparece num quadro só para o trader, com o antes, o depois e o incremental. Não entra no total nem na aprovação. Ele supõe que o cliente é o único do banco, então o capital de CVA sai maior que na carteira ([kva.md](../conceitos/kva.md#8-nas-telas)).
+**O MVA fica fora.** Na fileira dos VAs ele aparece com um traço, e não com zero. A margem inicial da carteira de hoje é conhecida, mas não a que o trade novo pediria ([mva.md](../conceitos/mva.md)).
+
+**Custo do capital (KVA)** aparece só para o trader: o incremental e o "Total com KVA" na fileira dos VAs, e a conta num quadro abaixo, com o antes e o depois. Não entra no total nem na aprovação. Ele supõe que o cliente é o único do banco, então o capital de CVA sai maior que na carteira ([kva.md](../conceitos/kva.md#8-nas-telas)).
 
 **Salto do dólar no default do cliente** vale para o netting set inteiro. É uma premissa de risco: o Sales não preenche, e o pedido sai com 0. O trader vê sempre o cenário de +20% e um quadro com o CVA e a perda de hoje em cada salto, de −20% a +30%. Ele pode impor outro número em *Ajustar premissas*. A conta está em [salto_cambio_default.md](../conceitos/salto_cambio_default.md).
 
