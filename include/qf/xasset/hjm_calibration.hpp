@@ -615,6 +615,8 @@ inline void write_market(const std::string& path, const std::string& date, const
     }
     for (const auto& c : m.curves)
         if (c.derived()) f << "spread " << c.name << ' ' << c.base_curve, line(c.spread);
+    for (const auto& c : m.curves)
+        if (!c.discounted_by.empty()) f << "projection " << c.name << ' ' << c.discounted_by << '\n';
     std::vector<std::string> names(m.corr.size());
     for (const auto& [n, i] : m.corr.index()) names[i] = n;
     f << "names";

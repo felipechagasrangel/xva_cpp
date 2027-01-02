@@ -38,6 +38,9 @@ struct CurveRiskFactors {
     // passa a ser o da curva com risco (juros + hazard) menos o dos juros: assim todo pagamento condicionado à sobrevivência
     // continua martingal, com hazard e juros correlacionados
     std::string credit_of;
+    // PROJEÇÃO COM VOL PRÓPRIA (SOFR): f0 é a forward projetada inteira, e esta é a curva que desconta os fluxos dela (o cupom
+    // cambial). O drift passa a ser o que deixa cada forward parada em média na medida do desconto. Ver taxas_flutuantes.md
+    std::string discounted_by;
 
     bool derived() const { return !base_curve.empty(); }
     std::size_t tenors() const { return derived() ? spread.size() : f0.size(); }
@@ -251,6 +254,22 @@ struct GenericMarket {
         throw std::invalid_argument("GenericMarket: ativo inexistente: " + n);
     }
     std::size_t base_of(std::size_t c) const { return curves[c].derived() ? curve(curves[c].base_curve) : c; }
+    // Curva cujos fatores entram no drift de c, além dos próprios: os juros de uma hazard, ou o desconto de uma projeção
+    std::size_t drift_partner(std::size_t c) const {
+        const auto& q = curves[c];
+        return !q.credit_of.empty() ? base_of(curve(q.credit_of)) : !q.discounted_by.empty() ? base_of(curve(q.discounted_by)) : c;
+    }
 };
+
+// A derivada `name` vira projeção com vol própria: a mesma forward de hoje, com a vol dada. A correlação é por conta de quem chama
+inline void give_own_vol(GenericMarket& m, const std::string& name, std::vector<std::vector<double>> vol) {
+    const std::size_t c = m.curve(name);
+    if (!m.curves[c].derived()) throw std::invalid_argument("Curva " + name + ": ja tem vol propria");
+    const CurveRiskFactors &old = m.curves[c], &base = m.curves[m.base_of(c)];
+    CurveRiskFactors q;
+    q.name = name, q.h = base.h, q.discounted_by = old.base_curve, q.vol = std::move(vol);
+    for (std::size_t j = 0; j < std::min(old.spread.size(), base.f0.size()); ++j) q.f0.push_back(base.f0[j] + old.spread[j]);
+    m.curves[c] = std::move(q);
+}
 
 }  // namespace qf::xa::gmc

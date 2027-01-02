@@ -29,7 +29,9 @@ Vista da data t, a taxa do período é lognormal com variância **conhecida**. I
 
     V(t) = P(t,E) · [ F · N(d1) − K' · N(d2) ]        F = P(t,S) / P(t,E)
 
-É exata mesmo com o desconto aleatório, porque F é martingal na medida de E. Em dólar, multiplica-se pelo câmbio de t e usa-se o cupom cambial em P: não entra correlação nenhuma.
+É exata mesmo com o desconto aleatório, porque F é martingal na medida de E. Em dólar, multiplica-se pelo câmbio de t e desconta-se pelo cupom cambial; F sai da curva da SOFR.
+
+**De qual curva é a vol, na SOFR.** Se ela anda colada no cupom, a do cupom. Se tem vol própria, a dela, e é o que se quer para cap e floor: no exemplo medido, a diferença foi de 28% no prêmio ([números](taxas_flutuantes.md#a-sofr-anda-sozinha-ou-colada-no-cupom)). A correlação com o cupom e com o câmbio entra no drift da simulação, e não na fórmula.
 
 **A variância** é a soma, passo a passo, de quanto o choque mexe em `∫ f` entre S e E:
 

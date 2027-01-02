@@ -44,7 +44,7 @@ def tenors(ref):
 
 
 RULES = {"DI": (futures("DI1"), "exp252"), "USD": (futures("DDI"), "lin360"), "DAP": (ntnb, "exp252"), "NTNB": (ntnb, "exp252")}
-BASE = {"SOFR": "USD"}  # o armazenamento guarda destas curvas so o spread sobre a base
+BASE = {"SOFR": "USD"}  # sem vol propria, o armazenamento guarda destas curvas so o spread sobre a base
 
 
 def convention(kind, factor):
@@ -115,7 +115,7 @@ def store_weights(date, market):
     for (kind, factor, b), v in sorted(market.items()):
         if kind in ("curve", "future"):
             curves.setdefault((kind, factor), []).append(v)
-    full = lambda k, f: [a + b for a, b in zip(f, curves["curve", BASE[k[1]]])] if k[0] == "curve" and k[1] in BASE else f
+    full = lambda k, f: [a + b for a, b in zip(f, curves["curve", BASE[k[1]]])] if k[0] == "curve" and k[1] in BASE and ("curve_vol", k[1] + "#0", 0) not in market else f
     return {k: weights(date, *k, full(k, f)) for k, f in curves.items()}
 
 

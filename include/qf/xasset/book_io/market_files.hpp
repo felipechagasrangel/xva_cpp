@@ -127,7 +127,6 @@ inline Vols read_vols(Case& c, const std::string& tag, std::size_t months, const
         c.issues.guard(t.file, r.line, [&] {
             const std::string& n = r.need("curva");
             if (!curves.count(n)) throw std::invalid_argument("a curva " + n + " nao esta em curvas.csv");
-            if (n == "SOFR") throw std::invalid_argument("a SOFR anda junto com a curva USD: nao informe vol para ela");
             const double k = r.number("fator"), m = r.number("mes"), x = r.number("vol");
             if (k != std::floor(k) || k < 0.0 || k > 9.0) throw std::invalid_argument("fator: 0, 1, 2...");
             if (m != std::floor(m) || m < 0.0) throw std::invalid_argument("mes: inteiro, 0, 1, 2...");
@@ -155,6 +154,7 @@ inline Vols read_vols(Case& c, const std::string& tag, std::size_t months, const
     else if (base)
         for (const auto& [n, rows] : base->curve)
             if (!v.curve.count(n)) c.issues.error(t.file, 0, "falta a curva " + n + ", que tem vol em vols_curvas.csv");
+    if (t.present && base && v.curve.count("SOFR") && !base->curve.count("SOFR")) c.issues.error(t.file, 0, "a SOFR tem vol aqui e nao em vols_curvas.csv");
 
     read_table(a, c.folder, "vols_ativos" + tag + ".csv", {"ativo", "meses", "vol"}, {}, !base, c.issues);
     std::map<std::string, std::map<int, double>> s;
@@ -253,9 +253,10 @@ inline GenericMarket build_market(const std::map<std::string, std::vector<double
     for (const auto& [name, rows] : v.curve) {
         CurveRiskFactors c;
         c.name = name, c.f0 = f.at(name), c.vol = rows;
+        if (name == "SOFR") c.discounted_by = "USD";
         m.curves.push_back(std::move(c));
     }
-    if (f.count("SOFR")) m.curves.push_back(derived_curve("SOFR", "USD", minus(f.at("SOFR"), f.at("USD"))));
+    if (f.count("SOFR") && !v.curve.count("SOFR")) m.curves.push_back(derived_curve("SOFR", "USD", minus(f.at("SOFR"), f.at("USD"))));
     if (f.count("DAP") && !v.curve.count("DAP")) m.curves.push_back(derived_curve("DAP", "DI", minus(f.at("DAP"), f.at("DI"))));
     for (ScalarRiskFactors x : assets) {
         const auto& [edges, sigma] = v.asset.at(x.name);
@@ -292,8 +293,9 @@ inline void read_market_files(Case& c) {
     if (c.issues.errors()) return;
     const Vols va = read_vols(c, "", f.at("DI").size(), names, curves, nullptr);
     for (const auto& n : curves) {
-        if (va.curve.count(n) || n == "SOFR") continue;
-        if (n == "DAP") c.issues.warn("vols_curvas.csv", 0, "sem vol para a DAP: a inflacao esperada fica parada, e a DAP anda junto com a DI");
+        if (va.curve.count(n)) continue;
+        if (n == "SOFR") c.issues.warn("vols_curvas.csv", 0, "sem vol para a SOFR: a diferenca para o cupom cambial fica parada, e a SOFR anda junto com a USD");
+        else if (n == "DAP") c.issues.warn("vols_curvas.csv", 0, "sem vol para a DAP: a inflacao esperada fica parada, e a DAP anda junto com a DI");
         else c.issues.error("vols_curvas.csv", 0, "falta a vol da curva " + n + ". Se ela nao se mexe, escreva uma linha com vol 0");
     }
     if (c.issues.errors()) return;

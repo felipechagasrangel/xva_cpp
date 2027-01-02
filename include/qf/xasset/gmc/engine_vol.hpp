@@ -69,14 +69,26 @@ std::vector<T> GenericEngine::drift_of(std::size_t c, const VolSet<T>& vs) const
     std::vector<T> mu(B * Mact_, T(0.0));
     T prev(0.0);
     // curva de hazard: |S_juros + S_hazard|^2 - |S_juros|^2 = |S_hazard|^2 + 2 S_juros . S_hazard
-    const std::size_t r = cv.credit_of.empty() ? c : mkt_.base_of(mkt_.curve(cv.credit_of)), Kr = r == c ? 0 : mkt_.curves[r].vol.size();
+    // projeção: h vol(d) . ( S_desconto(d-1) + vol_desconto(d) / 2 ). Com as duas curvas iguais, é o drift de uma curva só
+    const std::size_t r = mkt_.drift_partner(c), Kr = r == c ? 0 : mkt_.curves[r].vol.size();
     std::vector<T> Sr(Kr, T(0.0));
+    const bool projection = !cv.discounted_by.empty();
     for (std::size_t d = 1; d < Mact_; ++d) {
         T quad(0.0);
         std::fill(quanto.begin(), quanto.end(), T(0.0));
         for (std::size_t k = 0; k < K; ++k) {
             S[k] += vol[k][d];
             for (std::size_t b = 0; b < B; ++b) quanto[b] += q[b * K + k] * vol[k][d];
+        }
+        if (projection) {
+            T cross(0.0);
+            for (std::size_t a = 0; a < Kr; ++a) {
+                const T mid = Sr[a] + 0.5 * vs.curve[r][a][d];
+                Sr[a] += vs.curve[r][a][d];
+                for (std::size_t b = 0; b < K; ++b) cross += mid * mkt_.corr.rho(mkt_.curves[r].factor_name(a), cv.factor_name(b)) * vol[b][d];
+            }
+            for (std::size_t b = 0; b < B; ++b) mu[b * Mact_ + d] = cv.h * cross - quanto[b];
+            continue;
         }
         for (std::size_t a = 0; a < K; ++a)
             for (std::size_t b = 0; b < K; ++b) quad += S[a] * R[a * K + b] * S[b];
@@ -102,7 +114,7 @@ inline void GenericEngine::drift_adjoint(std::size_t c, const Vec* bmu, std::vec
     for (std::size_t k = 0; k < K; ++k)
         for (std::size_t d = 1; d < Mact_; ++d) S[k * Mact_ + d] = S[k * Mact_ + d - 1] + cv.vol[k][d];
     std::vector<Vec> bS(K, Vec{});  // soma dos adjuntos de S_e, e >= d
-    const std::size_t r = cv.credit_of.empty() ? c : mkt_.base_of(mkt_.curve(cv.credit_of)), Kr = r == c ? 0 : mkt_.curves[r].vol.size();
+    const std::size_t r = mkt_.drift_partner(c), Kr = r == c ? 0 : mkt_.curves[r].vol.size();
     std::vector<double> Sr(Kr * Mact_, 0.0), Rr(Kr * K);
     std::vector<Vec> bSr(Kr, Vec{});
     for (std::size_t a = 0; a < Kr; ++a) {
@@ -110,25 +122,43 @@ inline void GenericEngine::drift_adjoint(std::size_t c, const Vec* bmu, std::vec
         for (std::size_t b = 0; b < K; ++b) Rr[a * K + b] = mkt_.corr.rho(mkt_.curves[r].factor_name(a), cv.factor_name(b));
     }
     const std::size_t B = mu_steps(c);
+    const bool projection = !cv.discounted_by.empty();
     std::vector<Vec> all(bmu, bmu + Mact_);  // a parte sem quanto é a mesma em todas as faixas
     for (std::size_t b = 1; b < B; ++b)
         for (std::size_t d = 1; d < Mact_; ++d) axpy4(all[d], bmu[b * Mact_ + d], 1.0);
     for (std::size_t d = Mact_; d-- > 1;) {
         Vec bq = all[d];
-        if (d + 1 < Mact_) axpy4(bq, all[d + 1], -1.0);
-        for (std::size_t a = 0; a < Kr; ++a) {
+        if (projection) {
+            for (std::size_t a = 0; a < Kr; ++a) {  // bSr: adjuntos de S_desconto(e - 1), e > d
+                double g = 0.0;
+                for (std::size_t b = 0; b < K; ++b) g += Rr[a * K + b] * cv.vol[b][d];
+                Vec& out = bvol[vol_begin_[r] + a * Mact_ + d];
+                axpy4(out, bSr[a], 1.0);
+                axpy4(out, bq, 0.5 * cv.h * g);
+                axpy4(bSr[a], bq, cv.h * g);
+            }
+        } else if (d + 1 < Mact_) {
+            axpy4(bq, all[d + 1], -1.0);
+        }
+        for (std::size_t a = 0; !projection && a < Kr; ++a) {
             double RS = 0.0;
             for (std::size_t b = 0; b < K; ++b) RS += Rr[a * K + b] * S[b * Mact_ + d];
             axpy4(bSr[a], bq, cv.h * RS);
             axpy4(bvol[vol_begin_[r] + a * Mact_ + d], bSr[a], 1.0);
         }
         for (std::size_t k = 0; k < K; ++k) {
-            double RS = 0.0;
-            for (std::size_t b = 0; b < K; ++b) RS += R[k * K + b] * S[b * Mact_ + d];
-            for (std::size_t a = 0; a < Kr; ++a) RS += Rr[a * K + k] * Sr[a * Mact_ + d];
-            axpy4(bS[k], bq, 0.5 * cv.h * 2.0 * RS);
             Vec& out = bvol[vol_begin_[c] + k * Mact_ + d];
-            axpy4(out, bS[k], 1.0);
+            if (projection) {
+                double mid = 0.0;
+                for (std::size_t a = 0; a < Kr; ++a) mid += Rr[a * K + k] * (Sr[a * Mact_ + d] - 0.5 * mkt_.curves[r].vol[a][d]);
+                axpy4(out, bq, cv.h * mid);
+            } else {
+                double RS = 0.0;
+                for (std::size_t b = 0; b < K; ++b) RS += R[k * K + b] * S[b * Mact_ + d];
+                for (std::size_t a = 0; a < Kr; ++a) RS += Rr[a * K + k] * Sr[a * Mact_ + d];
+                axpy4(bS[k], bq, 0.5 * cv.h * 2.0 * RS);
+                axpy4(out, bS[k], 1.0);
+            }
             if (quanto) {
                 const double rho = mkt_.corr.rho(cv.factor_name(k), cv.quanto_spot);
                 for (std::size_t b = 0; b < B; ++b) {

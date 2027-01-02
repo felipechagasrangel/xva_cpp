@@ -72,8 +72,9 @@ void GenericEngine::compile_float(const GenericFloatLeg& l, const std::string& i
     const std::size_t p = mkt_.curve(l.curve), num = mkt_.curve(mkt_.numeraire);
     const std::size_t x = l.scalar.empty() ? kNone : mkt_.scalar(l.scalar);
     const std::size_t f = l.scalar.empty() ? num : mkt_.curve(mkt_.scalars[x].drift.foreign);
-    if (mkt_.base_of(p) != mkt_.base_of(f))
-        throw bad("com projecao (" + mkt_.curves[p].name + ") e desconto (" + mkt_.curves[f].name + ") de bases diferentes; use derived_curve");
+    const bool own = !mkt_.curves[p].discounted_by.empty();
+    if ((own ? mkt_.drift_partner(p) : mkt_.base_of(p)) != mkt_.base_of(f))
+        throw bad("com projecao (" + mkt_.curves[p].name + ") e desconto (" + mkt_.curves[f].name + ") de bases diferentes; use derived_curve ou discounted_by");
     if (l.pay_dates.empty() || !(l.accrued > 0.0) || !(l.basis > 0.0) || l.fixing_lag < 0) throw bad("mal definida");
     if (!l.amort.empty() && l.amort.size() != l.pay_dates.size()) throw bad("com amort de tamanho errado");
     if (!l.alpha.empty() && l.alpha.size() != l.pay_dates.size()) throw bad("com alpha de tamanho errado");
@@ -230,6 +231,7 @@ inline void GenericEngine::compile_trades() {
                     if (!(f.vol_scale > 0.0)) throw std::invalid_argument("Trade " + t.id + ": vol_scale > 0");
                     o.vs = f.option ? f.vol_scale * f.vol_scale : 1.0;
                     const std::size_t c = mkt_.curve(f.curve);
+                    if (!mkt_.curves[c].discounted_by.empty()) throw std::invalid_argument("Trade " + t.id + ": a curva " + f.curve + " e de projecao, e nao desconta fluxos");
                     want(c, o.pay);
                     if (pass == 1) o.s_pay = slot(c, o.pay);
                     if (!f.credit.empty() || f.cash) {

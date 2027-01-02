@@ -138,6 +138,12 @@ target_link_libraries(tests_cap_floor PRIVATE aadmc)
 xva_apply_flags(tests_cap_floor)
 add_test(NAME cap_floor COMMAND tests_cap_floor)
 
+# SOFR com vol propria (docs/conceitos/taxas_flutuantes.md)
+add_executable(tests_sofr_vol tests/test_sofr_vol.cpp)
+target_link_libraries(tests_sofr_vol PRIVATE aadmc)
+xva_apply_flags(tests_sofr_vol)
+add_test(NAME sofr_vol COMMAND tests_sofr_vol)
+
 # Vol dos juros nas opcoes sobre a media, em US$ e no quanto
 add_executable(tests_asian_rates tests/test_asian_rates.cpp)
 target_link_libraries(tests_asian_rates PRIVATE aadmc)
@@ -253,6 +259,8 @@ if(Python3_Interpreter_FOUND)
     # DV01 por vertice: datas de cada curva e a conta refeita remontando a curva
     add_test(NAME vertices COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_vertices.py
              $<TARGET_FILE:demo_carteiras> ${CMAKE_BINARY_DIR}/vertices)
+    # tools/vol_sofr.py: mede vol e correlacao que o proprio teste sorteou
+    add_test(NAME vol_sofr COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_vol_sofr.py ${CMAKE_BINARY_DIR}/vol_sofr)
     # Pasta da carteira: contas independentes, validador, comparador, adapter de exemplo e lote
     add_test(NAME carteira COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_carteira.py
              $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:comparar_referencia> ${CMAKE_BINARY_DIR}/carteira)

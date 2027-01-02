@@ -53,6 +53,7 @@ A cotação e o portal usam o arquivo mais recente de `data/`. Para outro, `--ma
 **O que não é de mercado:**
 
 - **Vols e correlações são históricas**, de 61 meses públicos em `data/market_history.csv`. No DAP só entram os prazos de 3 anos ou mais: nos curtos, o ruído dominava os fatores. Servem para o PFE. Para preço, gere o arquivo implícito com as suas opções ([como](../conceitos/calibracao_hjm.md)).
+- **A SOFR sai colada no cupom,** com a vol dele. Para dar a ela vol própria, medida em curvas diárias, use `tools/vol_sofr.py` ([por quê e como](../conceitos/taxas_flutuantes.md#a-sofr-anda-sozinha-ou-colada-no-cupom)). Para cap e floor de SOFR, faz muita diferença.
 - **As carteiras e os spreads de crédito continuam sintéticos.** Os trades antigos também passam a ser avaliados nas curvas reais.
 - **O calendário americano não é usado:** os períodos do SOFR seguem o brasileiro.
 - **O índice de IPCA é contínuo:** hoje vale 1, sem pro-rata da projeção do mês nem defasagem específica do contrato.

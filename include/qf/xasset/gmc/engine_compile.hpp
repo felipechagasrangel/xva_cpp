@@ -59,6 +59,11 @@ inline void GenericEngine::validate_market() {
             if (row.size() < c.f0.size()) throw std::invalid_argument("Curva " + c.name + ": vol com poucos tenors");
         if (c.drift == CurveDrift::Provided && c.mu.size() < c.f0.size())
             throw std::invalid_argument("Curva " + c.name + ": drift fornecido com poucos tenors");
+        if (c.discounted_by.empty()) continue;
+        const auto& d = mkt_.curves[mkt_.base_of(mkt_.curve(c.discounted_by))];
+        if (&d == &c || !d.discounted_by.empty() || !d.credit_of.empty() || !c.credit_of.empty() || c.name == mkt_.numeraire)
+            throw std::invalid_argument("Curva " + c.name + ": discounted_by e a curva que desconta os fluxos dela");
+        if (c.drift != CurveDrift::Discrete) throw std::invalid_argument("Curva " + c.name + ": projecao so com drift calculado");
     }
     for (const auto& x : mkt_.scalars) {
         if (!names.insert(x.name).second) throw std::invalid_argument("GenericMarket: nome repetido " + x.name);
@@ -89,6 +94,8 @@ inline void GenericEngine::validate_market() {
         if (!c.quanto_spot.empty()) explicit_quanto.insert(c.name);
     for (const auto& x : mkt_.scalars) {
         if (!x.drift.rate_differential) continue;
+        for (const auto& n : {x.drift.dom, x.drift.foreign})
+            if (!mkt_.curves[mkt_.curve(n)].discounted_by.empty()) throw std::invalid_argument("Ativo " + x.name + ": a curva " + n + " e so de projecao");
         auto& fc = mkt_.curves[mkt_.base_of(mkt_.curve(x.drift.foreign))];
         if (&fc == &mkt_.curves[mkt_.base_of(mkt_.curve(x.drift.dom))] || fc.drift == CurveDrift::Provided) continue;
         if (fc.quanto_spot.empty())
@@ -97,6 +104,9 @@ inline void GenericEngine::validate_market() {
             throw std::invalid_argument("Curva " + fc.name + ": estrangeira de dois cambios (" + fc.quanto_spot +
                                         ", " + x.name + "); informe quanto_spot");
     }
+    // a projeção está na medida da moeda dela, como o desconto: leva o mesmo ajuste quanto
+    for (std::size_t c = 0; c < mkt_.curves.size(); ++c)
+        if (!mkt_.curves[c].discounted_by.empty()) mkt_.curves[c].quanto_spot = mkt_.curves[mkt_.drift_partner(c)].quanto_spot;
 }
 
 // A hazard de um CDS em dólar está na medida do dólar, como os juros dele: leva o mesmo ajuste quanto
@@ -104,7 +114,7 @@ inline void GenericEngine::validate_credit() {
     for (auto& c : mkt_.curves) {
         if (c.credit_of.empty()) continue;
         const auto& r = mkt_.curves[mkt_.base_of(mkt_.curve(c.credit_of))];
-        if (c.derived() || !r.credit_of.empty() || &r == &c) throw std::invalid_argument("Curva de hazard " + c.name + ": credit_of e a curva de juros da moeda");
+        if (c.derived() || !r.credit_of.empty() || !r.discounted_by.empty() || &r == &c) throw std::invalid_argument("Curva de hazard " + c.name + ": credit_of e a curva de juros da moeda");
         if (c.drift != CurveDrift::Discrete) throw std::invalid_argument("Curva de hazard " + c.name + ": so com drift calculado");
         c.quanto_spot = r.quanto_spot;
     }
@@ -257,7 +267,7 @@ inline void GenericEngine::compile_factors() {
     curve_on_[num_] = true;
     auto use_curve = [&](const std::string& n) {
         const std::size_t c = mkt_.curve(n);
-        curve_on_[c] = curve_on_[mkt_.base_of(c)] = true;
+        curve_on_[c] = curve_on_[mkt_.base_of(c)] = curve_on_[mkt_.drift_partner(c)] = true;
     };
     for (const auto& ns : sets_)
         for (const auto& t : ns.trades)
@@ -320,12 +330,16 @@ inline void GenericEngine::compile_factors() {
         // draw() já entrega os choques correlacionados, na ordem do mercado: aqui L = identidade.
         // Um fator novo no FIM do mercado não muda os anteriores (a Cholesky é triangular).
         // Fator de vol zero (moeda sem curva própria) vai para o fim: assim, somar uma moeda ao mercado não muda as outras.
-        // Pela mesma razão, as hazards de CDS vêm depois de tudo.
-        std::vector<std::string> all, still, credit;
+        // Pela mesma razão, as projeções com vol própria e as hazards de CDS vêm depois de tudo.
+        std::vector<std::string> all, still, projected, credit;
         for (const auto& c : mkt_.curves)
             for (std::size_t k = 0; !c.derived() && k < c.vol.size(); ++k) {
                 if (!c.credit_of.empty()) {
                     credit.push_back(c.factor_name(k));
+                    continue;
+                }
+                if (!c.discounted_by.empty()) {
+                    projected.push_back(c.factor_name(k));
                     continue;
                 }
                 const bool moves = std::any_of(c.vol[k].begin(), c.vol[k].end(), [](double v) { return v != 0.0; });
@@ -333,6 +347,7 @@ inline void GenericEngine::compile_factors() {
             }
         for (const auto& x : mkt_.scalars) all.push_back(x.name);
         all.insert(all.end(), still.begin(), still.end());
+        all.insert(all.end(), projected.begin(), projected.end());
         all.insert(all.end(), credit.begin(), credit.end());
         Lall_ = mkt_.corr.cholesky(all);
         n_all_ = all.size();

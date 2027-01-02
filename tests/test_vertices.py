@@ -94,6 +94,8 @@ except ValueError as e:
     check("nenhum vertice" in str(e), "curva curta demais recusada, sem inventar vertice")
 m = {("curve", "USD", j): 0.03 for j in range(N)} | {("curve", "SOFR", j): 0.01 for j in range(N)}
 check(vertices.store_weights(REF, m)["curve", "SOFR"] == vertices.weights(REF, "curve", "SOFR", [0.04] * N), "SOFR do armazenamento: soma a base ao spread")
+m["curve_vol", "SOFR#0", 0] = 0.008
+check(vertices.store_weights(REF, m)["curve", "SOFR"] == vertices.weights(REF, "curve", "SOFR", [0.01] * N), "SOFR com vol propria: o armazenamento ja guarda a forward inteira")
 
 # ---- carteira: o que a tela recebe ----
 Path(sys.argv[2]).mkdir(parents=True, exist_ok=True)

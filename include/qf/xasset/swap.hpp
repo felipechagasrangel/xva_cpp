@@ -229,6 +229,11 @@ inline MarketText read_market(const std::string& path) {
         } else if (k == "spread") {
             s >> a >> b;
             o.market.curves.push_back(derived_curve(a, b, numbers()));
+        } else if (k == "projection") {  // projection SOFR USD: curva com vol própria, só de projeção; a USD desconta os fluxos dela
+            s >> a >> b;
+            if (!s || b.empty()) throw std::invalid_argument(path + ": projection pede a curva e a do desconto");
+            (void)o.market.curve(b);
+            o.market.curves.at(o.market.curve(a)).discounted_by = b;
         } else if (k == "names") {
             while (s >> a) names.push_back(a);
         } else if (k == "corr") {

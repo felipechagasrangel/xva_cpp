@@ -403,6 +403,24 @@ def test_optional_files():
     check("vols do PFE: mudam o PFE e avisam do que falta", code == 0 and peak(one) > 1.2 * peak(base) and text.count("nao existe: o PFE usa") == 2, f"{peak(one):.0f} {peak(base):.0f} {text[:300]}")
     v1 = values(one, "netting_set")
     check("vols do PFE: nao mudam os VAs", all(v1[k] == v0[k] for k in v0))
+    # vol da SOFR: sem ela, a SOFR anda colada na USD, com aviso. So o preco do cap e do floor muda
+    folder, glued = fresh("sofr_sem_vol"), fresh("sofr_sem_vol_saida", None)
+    for file in ("vols_curvas.csv", "correlacoes.csv"):
+        lines = open(f"{folder}/{file}", encoding="utf-8").read().splitlines()
+        open(f"{folder}/{file}", "w", encoding="utf-8", newline="\n").write("\n".join(l for l in lines if "SOFR" not in l) + "\n")
+    text = run(CALC, folder, "--so-mtm", "--saida", glued)[1]
+    whole = fresh("sofr_com_vol_saida", None)
+    run(CALC, EXAMPLE, "--so-mtm", "--saida", whole)
+    a, b = values(glued, "trade"), values(whole, "trade")
+    moved = {i for i, k in a if abs(a[i, k] - b[i, k]) > 1e-6}
+    check("SOFR sem vol: aviso, e so o MtM do floor de SOFR muda", "sem vol para a SOFR" in text and moved == {"F002"}, f"{moved} {text[:300]}")
+    with open(f"{folder}/vols_curvas_pfe.csv", "w", encoding="utf-8", newline="\n") as f:
+        f.write(open(f"{EXAMPLE}/vols_curvas.csv", encoding="utf-8").read())
+    check("vol da SOFR so no PFE: recusada", "tem vol aqui e nao em vols_curvas.csv" in run(CALC, folder, "--validar")[1])
+    folder = fresh("sofr_sem_correlacao")
+    lines = open(f"{folder}/correlacoes.csv", encoding="utf-8").read().splitlines()
+    open(f"{folder}/correlacoes.csv", "w", encoding="utf-8", newline="\n").write("\n".join(l for l in lines if "SOFR" not in l) + "\n")
+    check("vol da SOFR sem correlacao: recusada", "faltam 7 pares" in run(CALC, folder, "--validar")[1])
     folder = fresh("feriado")
     with open(f"{folder}/feriados.csv", "w", encoding="utf-8") as f:
         f.write("data\n2027-12-21\n")

@@ -58,7 +58,7 @@ Substitui o calendário nacional **inteiro**. Só use se o seu calendário for o
 |---|---|
 | `DI` | desconto em reais e numerário. Obrigatória |
 | `USD` | **cupom cambial**, que desconta fluxo em dólar pago em reais. Não é a SOFR |
-| `SOFR` | projeta a taxa SOFR. Anda junto com a `USD` |
+| `SOFR` | projeta a taxa SOFR. Só projeção: quem desconta é a `USD` |
 | `DAP` | juro real, para a inflação |
 | outra | dividendo ou aluguel de um ativo, com o nome que quiser |
 
@@ -72,7 +72,7 @@ Ativos com curva própria: `USDBRL,5.40,USD`, `IPCA,1,DAP`, uma ação com a sua
 
 Vol **normal** ao ano da taxa a termo que está `mes` meses à frente. `0.010` = 100 bp. `fator` é o número do componente principal: 0, 1, 2. Entre os meses informados, reta; depois do último, constante.
 
-Toda curva precisa de vol, menos a `SOFR`, que não aceita. Se a curva não se mexe, uma linha com vol `0`. Sem vol, a `DAP` anda junto com a `DI`, com aviso.
+Toda curva precisa de vol. Se a curva não se mexe, uma linha com vol `0`. Duas podem ficar sem, com aviso: a `DAP` passa a andar junto com a `DI`, e a `SOFR` com a `USD`. Com cap ou floor de SOFR na carteira, dê a vol dela: sem isso, a opção sai com a vol do cupom cambial ([por quê](../conceitos/taxas_flutuantes.md#a-sofr-anda-sozinha-ou-colada-no-cupom)). A SOFR com vol entra também em `correlacoes.csv`, como `SOFR#0`.
 
 ### `vols_ativos.csv` (obrigatório): `ativo,meses,vol`
 

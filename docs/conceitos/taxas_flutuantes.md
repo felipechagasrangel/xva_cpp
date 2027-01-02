@@ -76,7 +76,47 @@ sofr_vs_cdi("B", "SOFR", "USDBRL", "3M", 0.0020, 3.0, usd, brl, true);   // Term
 
 Amortização, início no passado, juro já acumulado (`accrued`) e taxas já fixadas (`fixings`) ficam em `GenericFloatLeg`. O explain diário grava os fixings sozinho ao virar a data. Na tela de cotação, o produto é **SOFR x CDI**, com o campo **Tenor**.
 
-A curva `SOFR` é a curva de desconto em dólar mais uma diferença: `derived_curve("SOFR", "USD", diferencas)`. Assim o cupom cambial e a SOFR podem ser diferentes sem um fator de risco novo.
+### A SOFR anda sozinha ou colada no cupom
+
+O dólar tem duas curvas aqui: o cupom cambial (`USD`), que desconta, e a `SOFR`, que projeta. Há dois jeitos de simular a segunda:
+
+| | Colada | Com vol própria |
+|---|---|---|
+| Como se pede | `derived_curve("SOFR", "USD", diferencas)` | `give_own_vol(m, "SOFR", vols)`, mais a correlação dos fatores `SOFR#0`, `SOFR#1`... |
+| Forward da SOFR | cupom + diferença que não se mexe | tem os próprios fatores |
+| Vol e correlação | as do cupom, e correlação 1 | as dela |
+| MtM de hoje dos swaps | igual | igual |
+| Cap e floor de SOFR | saem com a vol do **cupom** | saem com a vol da **SOFR** |
+
+Colada é mais simples, e basta para swap. Para cap e floor o erro é grande. Cap de SOFR de 5 anos, strike 4,5%, R$ 100 milhões, cliente A sem CSA, curvas de 28/12/2026:
+
+| Vol do cupom usada | SOFR colada | SOFR com vol própria (74 bp na taxa de 5 anos) |
+|---|---|---|
+| 106 bp | prêmio 2.810 mil, CVA 70 mil, FVA 83 mil | prêmio 2.017 mil, CVA 50 mil, FVA 59 mil |
+| 61 bp | prêmio 1.797 mil, CVA 42 mil, FVA 50 mil | prêmio 2.038 mil, CVA 51 mil, FVA 60 mil |
+
+Leia por coluna: colada, o preço do cap depende da vol de **outra** curva. Com vol própria, quase não muda. No swap SOFR × CDI de 5 anos o CVA muda 0,5% quando recebemos SOFR e 3,4% quando pagamos: ali quem manda é o câmbio.
+
+**O drift.** Quem desconta o fluxo é o cupom, então a forward da SOFR tem de ficar parada, em média, na medida do **cupom**, e não na dela:
+
+```text
+drift da SOFR no tenor T = vol_SOFR(T) · ρ · ( soma das vols do cupom até T )  −  vol_SOFR(T) · ρ · vol do câmbio
+                           └── troca de medida: quem desconta é o cupom ──┘      └── quanto: numerário em reais ──┘
+```
+
+É o HJM de sempre com uma troca: a soma até T é a da curva que desconta. Se as duas curvas têm a mesma vol e correlação 1, volta a ser o drift da colada, e os cenários são os mesmos (testado). Código: `drift_of`, em [engine_vol.hpp](../../include/qf/xasset/gmc/engine_vol.hpp).
+
+**O que se ignora.** Esse drift acerta a forward de cada mês. Num período de vários meses sobra uma convexidade, que o preço não inclui. Medida com números inventados (SOFR com 80% da vol do cupom e correlação 0,75): 0,03 bp na taxa num período de 3 meses daqui a 10 anos, e 0,11 bp num de 12 meses.
+
+**De onde vem a vol.** [tools/vol_sofr.py](../../tools/vol_sofr.py) mede vol e correlação em curvas diárias e grava um mercado novo:
+
+```powershell
+py tools/vol_sofr.py MERCADO.txt PASTA_DIARIA SAIDA.txt
+```
+
+A pasta tem um CSV por dia, como o de `mercado_b3.py --vertices`. É vol **histórica**: serve para o PFE e, na falta de cotação, para o preço. Com vols de caps de SOFR do mercado, troque só as linhas `vol SOFR` do arquivo. No arquivo, `projection SOFR USD` diz que a SOFR só projeta e a `USD` desconta.
+
+`calibrar_mercado` não tem história de SOFR. Rode primeiro o `calibrar_mercado`, e o `vol_sofr.py` na saída dele. Se houver um arquivo para os VAs e outro para o PFE, passe os dois: vol própria em um só é erro.
 
 ### O tenor muda o XVA?
 
@@ -100,4 +140,6 @@ Compare as duas primeiras linhas: com a mesma frequência de pagamento, trocar S
 - **Floor em zero embutido** na perna flutuante de um swap. Cap e floor avulsos existem: [cap_floor.md](cap_floor.md).
 - **Vol dos baldes curtos.** O adjunto (deltas e vegas) é exato para este modelo, mas não vê o movimento dentro do mês.
 
-Código: `GenericFloatLeg` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp), `compile_float` em [engine_compile_trades.hpp](../../include/qf/xasset/gmc/engine_compile_trades.hpp) e `log_growth` em [engine_price.hpp](../../include/qf/xasset/gmc/engine_price.hpp); `age` em `explain.hpp`. Testes: `tests/test_float.cpp`.
+- **Convexidade da SOFR com vol própria** em períodos de vários meses: ver o tamanho em §3.
+
+Código: `GenericFloatLeg` em [trades.hpp](../../include/qf/xasset/gmc/trades.hpp), `compile_float` em [engine_compile_trades.hpp](../../include/qf/xasset/gmc/engine_compile_trades.hpp) e `log_growth` em [engine_price.hpp](../../include/qf/xasset/gmc/engine_price.hpp); `age` em `explain.hpp`. Testes: `tests/test_float.cpp`, `tests/test_sofr_vol.cpp` e `tests/test_vol_sofr.py`.

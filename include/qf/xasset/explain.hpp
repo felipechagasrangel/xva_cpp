@@ -93,7 +93,8 @@ inline RealWorld real_world(const GenericMarket& va, const GenericMarket& hist) 
     for (const auto& c : va.curves) {
         const auto& h = hist.curves[hist.curve(c.name)];
         const auto &a = c.derived() ? c.spread : c.f0, &b = h.derived() ? h.spread : h.f0;
-        if (c.base_curve != h.base_curve || !std::equal(a.begin(), a.end(), b.begin(), b.end(), near))
+        if (c.derived() != h.derived()) throw std::invalid_argument("PFE: a curva " + c.name + " tem vol propria em um mercado e no outro nao");
+        if (c.base_curve != h.base_curve || c.discounted_by != h.discounted_by || !std::equal(a.begin(), a.end(), b.begin(), b.end(), near))
             throw std::invalid_argument("PFE: a curva " + c.name + " difere entre os dois mercados. So as vols podem mudar");
         if (!c.derived()) w.curve_vol[c.name] = h.vol;
     }
@@ -541,7 +542,7 @@ inline std::vector<MoveRow> market_moves(const Snapshot& prev, const Snapshot& c
     };
     for (std::size_t c = 0; c < a.curves.size(); ++c) {
         const auto &p = a.curves[c], &q = b.curves[c];
-        if (p.name != q.name || p.base_curve != q.base_curve || p.vol.size() != q.vol.size())
+        if (p.name != q.name || p.base_curve != q.base_curve || p.discounted_by != q.discounted_by || p.vol.size() != q.vol.size())
             throw std::invalid_argument("explain: curva " + p.name + " mudou de definicao");
         quoted(quoted_curve(a, cmd, c), quoted_curve(b, cmd, c));
         for (std::size_t k = 0; k < p.vol.size(); ++k) vec(Effect::Vol, "curve_vol", p.factor_name(k), p.vol[k], q.vol[k]);
