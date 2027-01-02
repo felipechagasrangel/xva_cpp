@@ -37,11 +37,13 @@
 //  OS MESMOS DOIS DIAS EM ARQUIVOS (DayFiles). A escada acima acumula as trocas. A outra leitura, comum
 //  nas mesas, troca um grupo por vez, sempre a partir de uma rodada cheia:
 //     standard   nada trocado (em D-1 e em D: as duas rodadas oficiais)
-//     market     tudo de D-1, inclusive a data, com o mercado de D
-//     pd         tudo de D-1, com as curvas de default e os ratings de D
+//     theta      a carteira de D-1 na data de D, sem nenhuma novidade: a curva rola sobre os próprios forwards (o degrau Time)
+//     market     o theta, com o mercado, o funding e os fixings de D
+//     pd         o theta, com as curvas de default e os ratings de D
 //     pos        tudo de D, com a posição de D-1
-//  O que nao cabe em nenhum dos três é o cross: a passagem do tempo e os termos cruzados.
-//  Custa mais 1 simulação (market). O pd só reintegra os perfis, e o pos já é um degrau da escada.
+//  theta é o ponto de partida de market, pd e hedges: trocar a referência em um só contaria a rolagem duas vezes. O que não
+//  cabe em nenhum deles é o cross: mercado e crédito mudando juntos. Ver docs/conceitos/theta_no_explain.md
+//  Custa zero simulação: theta e market já são degraus da escada, e o pd só reintegra os perfis (menos com extinguisher).
 //
 //  COMMODITY EM DÓLAR. O motor simula C = c X e a "taxa" y da curva futura (commodity.hpp). O trader não vê nem C nem y:
 //  vê o dólar, o preço em US$ e a curva futura. Por isso sensibilidades, variações e degraus são nestas coordenadas:
@@ -520,10 +522,9 @@ inline void push_steps(std::vector<MoveRow>& out, Effect e, const char* kind, co
             out.push_back({e, kind, f, i, i ? a.edges[i - 1] : 0.0, a.values[i] * ka, b.values[i] * kb});
 }
 // Tudo o que é comum às carteiras: mercado, crédito próprio e funding
-// roll = false: hoje contra ontem no mesmo prazo, sem descontar a passagem do tempo
-inline std::vector<MoveRow> market_moves(const Snapshot& prev, const Snapshot& cur, bool roll = true) {
+inline std::vector<MoveRow> market_moves(const Snapshot& prev, const Snapshot& cur) {
     std::vector<MoveRow> out;
-    const GenericMarket a = roll_market(prev.market, roll ? cur.day - prev.day : 0);
+    const GenericMarket a = roll_market(prev.market, cur.day - prev.day);
     const GenericMarket& b = cur.market;
     if (a.curves.size() != b.curves.size() || a.scalars.size() != b.scalars.size())
         throw std::invalid_argument("explain: os dois dias precisam dos mesmos fatores de mercado");
@@ -591,15 +592,16 @@ struct Event {
 };
 // Os arquivos do dia e os termos que saem deles. Zero = o netting set não existe naquela rodada
 struct DayFiles {
-    Va4 standard_prev{}, market{}, pd{}, pos{}, standard{};
-    // sensibilidade de D-1 x (hoje - ontem no mesmo prazo): curvas de juros; câmbio, ativos e commodities (preço e curva
+    Va4 standard_prev{}, theta{}, market{}, pd{}, pos{}, standard{};
+    // sensibilidade de D-1 x (hoje - ontem já rolado para hoje): curvas de juros; câmbio, ativos e commodities (preço e curva
     // futura); vols; funding e colateral
     Va4 hedge_dv01{}, hedge_spot{}, hedge_vega{}, hedge_funding{};
     Va4 delta() const { return standard - standard_prev; }
-    Va4 explain_market() const { return market - standard_prev; }
-    Va4 explain_pd() const { return pd - standard_prev; }
+    Va4 explain_theta() const { return theta - standard_prev; }
+    Va4 explain_market() const { return market - theta; }
+    Va4 explain_pd() const { return pd - theta; }
     Va4 explain_pos() const { return standard - pos; }
-    Va4 cross() const { return delta() - explain_market() - explain_pd() - explain_pos(); }
+    Va4 cross() const { return delta() - explain_theta() - explain_market() - explain_pd() - explain_pos(); }
     Va4 slippage() const { return explain_market() - hedge_dv01 - hedge_spot; }  // hedges de D-1: DV01 e câmbio
 };
 struct SetExplain {
@@ -638,32 +640,10 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
     };
     const auto i0 = index(sensitivity_rows(pr->engine, pr->r));
 
-    {  // market: a carteira e a data de ontem, com o mercado e o funding de hoje
-        Snapshot k = prev;
-        k.fund = cur.fund, k.col_rec = cur.col_rec, k.col_post = cur.col_post;
-        ++o.runs;
-        files.market = va4(set_engine(k, cur.market, p->rating, p->set, cfg).run());
-        for (const auto& m : market_moves(prev, cur, false)) {
-            const auto it = i0.find({m.kind, m.factor, m.bucket});
-            if (it == i0.end() || m.effect == Effect::Own) continue;  // o nosso crédito é do arquivo pd
-            add(m.kind == "curve" ? files.hedge_dv01 : m.kind == "spot" || m.kind == "future" ? files.hedge_spot : m.effect == Effect::Vol ? files.hedge_vega : files.hedge_funding, it->second, m.move());
-        }
-    }
-    {  // pd: curvas de default (a nossa também), rating e LGD de hoje
-        const std::string& rating = c ? c->rating : p->rating;
-        const double lgd = c ? c->set.lgd : p->set.lgd;
-        if (credit_dependent(p->set)) {
-            Snapshot k = prev;
-            k.hazard = cur.hazard, k.own = cur.own;
-            GenericNettingSet s = p->set;
-            s.lgd = lgd;
-            ++o.runs;
-            files.pd = va4(set_engine(k, prev.market, rating, std::move(s), cfg).run());
-        } else {
-            XvaCurves x = pr->engine.xva_curves();
-            x.hazard[0] = cur.hazard.at(rating), x.lgd[0] = lgd, x.own = cur.own;
-            files.pd = va4(integrate(pr->r, x).total);
-        }
+    for (const auto& m : mkt_moves) {
+        const auto it = i0.find({m.kind, m.factor, m.bucket});
+        if (it == i0.end() || m.effect == Effect::Own) continue;  // o nosso crédito é do arquivo pd
+        add(m.kind == "curve" ? files.hedge_dv01 : m.kind == "spot" || m.kind == "future" ? files.hedge_spot : m.effect == Effect::Vol ? files.hedge_vega : files.hedge_funding, it->second, m.move());
     }
     const int days = cur.day - prev.day;
     const GenericMarket rolled = roll_market(prev.market, days);
@@ -689,11 +669,31 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
         at = v;
         return o.rows.back();
     };
-    if (book.trades.empty()) {  // tudo venceu
+    if (book.trades.empty()) {  // tudo venceu: theta, market e pd valem zero
         step(Effect::Time, "", {});
     } else {
         ++o.runs;
-        step(Effect::Time, "", va4(set_engine(prev, rolled, p->rating, before, cfg).run()));
+        {
+            const GenericEngine e = set_engine(prev, rolled, p->rating, before, cfg);
+            const GenericResult r = e.run();
+            files.theta = va4(r);
+            step(Effect::Time, "", files.theta);
+            // arquivo pd: curvas de default (a nossa também), rating e LGD de hoje, sobre o theta
+            const std::string& rating = c ? c->rating : p->rating;
+            const double lgd = c ? c->set.lgd : p->set.lgd;
+            if (credit_dependent(before)) {
+                Snapshot k = prev;
+                k.hazard = cur.hazard, k.own = cur.own;
+                GenericNettingSet s = before;
+                s.lgd = lgd;
+                ++o.runs;
+                files.pd = va4(set_engine(k, rolled, rating, std::move(s), cfg).run());
+            } else {
+                XvaCurves x = e.xva_curves();
+                x.hazard[0] = cur.hazard.at(rating), x.lgd[0] = lgd, x.own = cur.own;
+                files.pd = va4(integrate(r, x).total);
+            }
+        }
 
         // previsto: sensibilidades de ontem x variação, pela mesma conta que se faz sobre o armazenamento
         auto product = [](const std::map<Key, Va4>& s, const std::vector<MoveRow>& mv, Effect e, const std::string* f) {
@@ -773,6 +773,12 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
         vol.predicted = product(i0, mkt_moves, Effect::Vol, nullptr);
         curved(vol, nullptr);
         for (std::size_t k : delta_rows) curved(o.rows[k], &o.rows[k].factor);
+
+        {  // arquivo market: o degrau da vol, com o funding de hoje
+            XvaCurves x = moved.xva_curves();
+            x.fund = cur.fund, x.col_rec = cur.col_rec, x.col_post = cur.col_post;
+            files.market = va4(integrate(end, x).total);
+        }
 
         // Crédito e funding: só reintegra os perfis. Com extinguisher, o crédito refaz os perfis também
         XvaCurves x = moved.xva_curves();

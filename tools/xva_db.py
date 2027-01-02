@@ -11,7 +11,8 @@ A carga e tudo ou nada. Antes de gravar, confere para cada data nova e para a se
   1. XVA de D-1 + soma dos efeitos = XVA de D, por netting set e medida;
   2. previsto do explain = sensibilidades gravadas em D-1 x variacoes gravadas em D;
   3. arquivos do explain: standard = XVA oficial de cada dia, standard - pos = degraus de posicao, e
-     hedges de curvas e ativos = sensibilidades de D-1 x (nivel de D - nivel de D-1 no mesmo prazo).
+     hedges de curvas e ativos = sensibilidades de D-1 x (nivel de D - nivel de D-1 ja rolado para D); theta = degrau
+     do tempo, e market - theta = degraus de mercado. Rodada sem theta (schema 5): hedges no mesmo prazo, como foi gravada.
 
 O banco guarda tambem as cotacoes (<store>/quotes), inclusive a media e os percentis do FVA: quem nao
 pode ver o FVA antes da aprovacao, como o Sales, nao pode ter acesso ao arquivo.
@@ -33,7 +34,7 @@ from pathlib import Path
 from plot_xva import fail
 
 VA = ("cva", "dva", "fva", "colva")
-VERSION = 15  # 15: quote_trades.barrier e monitoring; 14: quote_trades.level2; 13: quote_trades.fixed_fx; 12: quote_trades.quantity; 2: quote_trades.tenor; 3: as tabelas de VIEW_TABLES; 4: quote_trades.average_days; 5: o extinguisher em quote_trades; 6: o salto do dolar no default; 7: funding_profile; 8: runs.va_vols e runs.pfe_vols; 9: explain_files e a visao explain_terms; 10: o slippage dela desconta tambem o hedge de cambio; 11: quote_trades.pair e quote_events.premise
+VERSION = 16  # 16: explain_files.theta, e market e pd da visao explain_terms medidos a partir dele; 15: quote_trades.barrier e monitoring; 14: quote_trades.level2; 13: quote_trades.fixed_fx; 12: quote_trades.quantity; 2: quote_trades.tenor; 3: as tabelas de VIEW_TABLES; 4: quote_trades.average_days; 5: o extinguisher em quote_trades; 6: o salto do dolar no default; 7: funding_profile; 8: runs.va_vols e runs.pfe_vols; 9: explain_files e a visao explain_terms; 10: o slippage dela desconta tambem o hedge de cambio; 11: quote_trades.pair e quote_events.premise
 MARKET = "mercado"  # parte com os dados comuns a todas as carteiras
 T, R, I = "TEXT", "REAL", "INTEGER"
 
@@ -52,7 +53,7 @@ SCHEMA = {
     "explain": ({"netting_set": T, "step": I, "effect": T, "factor": T, "measure": T, "actual": R, "predicted": R + "?",
                  "convexity": R + "?"}, ("netting_set", "step", "effect", "factor", "measure")),
     "explain_files": ({"netting_set": T, "measure": T, "standard_prev": R, "market": R, "pd": R, "pos": R, "standard": R, "hedge_dv01": R,
-                       "hedge_spot": R, "hedge_vega": R, "hedge_funding": R}, ("netting_set", "measure")),
+                       "hedge_spot": R, "hedge_vega": R, "hedge_funding": R, "theta": R + "?"}, ("netting_set", "measure")),
     "events": ({"netting_set": T, "type": T, "detail": T}, ("line",)),
     "cashflows": ({"netting_set": T, "trade_id": T, "item": I, "indexer": T, "days": I, "pay_date": T, "projected": R, "pv": R, "amort": R},
                   ("netting_set", "trade_id", "item")),
@@ -66,7 +67,8 @@ SCHEMA = {
 
 VIEW_TABLES = {"cashflows": 2, "xva_profile": 2, "stress": 2, "limits": 2, "funding_profile": 3, "explain_files": 5}  # desde que runs.schema existem
 ADDED = {2: 3, 3: 7, 5: 9}  # runs.schema: versao do banco que criou as tabelas dele
-SCHEMAS = (1, 2, 3, 4, 5)
+SCHEMAS = (1, 2, 3, 4, 5, 6)
+THETA = 6  # desde este schema, explain_files tem theta, e market, pd e hedges partem da curva rolada. Antes: da data e do prazo de D-1
 VOLS = ("va_vols", "pfe_vols")  # em runs desde o schema 4: origem da vol dos VAs e da do PFE. Antes: vazio
 
 QUOTES = """
@@ -83,9 +85,10 @@ CREATE TABLE quote_events (date TEXT, quote TEXT, line INTEGER, at TEXT, type TE
 """
 QUOTE_TABLES = ("quotes", "quote_trades", "quote_versions", "quote_percentiles", "quote_events")
 TERMS = """CREATE VIEW explain_terms AS SELECT date, portfolio, netting_set, measure, standard - standard_prev AS delta,
-    market - standard_prev AS explain_market, pd - standard_prev AS explain_pd, standard - pos AS explain_pos,
-    (standard - standard_prev) - ((market - standard_prev) + (pd - standard_prev) + (standard - pos)) AS cross_term,
-    hedge_dv01, hedge_spot, market - standard_prev - hedge_dv01 - hedge_spot AS slippage FROM explain_files"""
+    theta - standard_prev AS explain_theta, market - start AS explain_market, pd - start AS explain_pd, standard - pos AS explain_pos,
+    (standard - standard_prev) - ((start - standard_prev) + (market - start) + (pd - start) + (standard - pos)) AS cross_term,
+    hedge_dv01, hedge_spot, market - start - hedge_dv01 - hedge_spot AS slippage
+  FROM (SELECT *, coalesce(theta, standard_prev) AS start FROM explain_files)"""  # rodada sem theta: explain_theta vazio, e o tempo fica no cross_term
 VIEWS = """
 CREATE INDEX measures_history ON measures (portfolio, netting_set, measure, date);
 CREATE INDEX explain_history ON explain (portfolio, netting_set, effect, date);
@@ -122,12 +125,13 @@ def parse(table, text, where):
     cols = SCHEMA[table][0]
     it = csv.reader(io.StringIO(text))
     head = next(it, None)
-    old = table == "runs" and head == [c for c in cols if c not in VOLS]
+    late = VOLS if table == "runs" else ("theta",) if table == "explain_files" else ()  # colunas que as rodadas antigas nao tem
+    old = late and head == [c for c in cols if c not in late]
     if head != list(cols) and not old:
         fail(f"{where}: esperava as colunas {','.join(cols)}")
     kinds, out = list(cols.values()), []
     for n, row in enumerate(it, 2):
-        row += [""] * (len(VOLS) if old else 0)
+        row += [""] * (len(late) if old else 0)
         try:
             if len(row) != len(kinds):
                 raise ValueError("numero de colunas")
@@ -240,6 +244,8 @@ def connect(path, write=False):
                 con.execute("ALTER TABLE quote_trades ADD COLUMN monitoring TEXT")
             for col in VOLS if v < 8 else ():
                 con.execute(f"ALTER TABLE runs ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+            if 9 <= v < 16:
+                con.execute("ALTER TABLE explain_files ADD COLUMN theta REAL")
             con.execute(TERMS)
             con.execute(f"PRAGMA user_version = {VERSION}")
         elif 1 <= v < VERSION:
@@ -300,19 +306,23 @@ def check_day(d, b, prev_levels, now, prev_sens, moves, expl):
     return worst
 
 
-def check_files(d, b, prev_levels, now, prev_sens, m0, m1, files, expl):
+def check_files(d, b, prev_levels, now, prev_sens, m0, m1, files, expl, moves, schema):
     """Os arquivos do explain contra o que ja estava gravado. `m0`, `m1`: niveis de mercado de D-1 e de D."""
-    zero, position = dict.fromkeys(VA, 0.0), defaultdict(float)
+    zero, position, steps, rolled = dict.fromkeys(VA, 0.0), defaultdict(float), defaultdict(float), schema >= THETA
+    move = {(r["kind"], r["factor"], r["bucket"]): r["move"] for r in moves}
     for r in expl:
         if r["effect"] in ("exits", "entries", "other"):
             position[r["netting_set"], r["measure"]] += r["actual"]
+        else:
+            steps[r["netting_set"], r["measure"], "time" if r["effect"] == "time" else "market" if r["effect"] in ("delta", "fixing", "vol") else ""] += r["actual"]
     hedge, scale = defaultdict(float), defaultdict(float)
     for (s, kind, f, k), (_, v) in prev_sens.items():
         if kind in ("curve", "spot", "future"):  # future: a curva futura da commodity, com os ativos
             a, z = m0[kind, f, k], m1[kind, f, k]
-            unit, kind = 100 / a if kind == "spot" else 1e4, "curve" if kind == "curve" else "spot"
+            size = move.get((kind, f, k), 0.0) if rolled else (z - a) * (100 / a if kind == "spot" else 1e4)
+            kind = "curve" if kind == "curve" else "spot"
             for m, x in zip(VA, v):
-                y = x * (z - a) * unit
+                y = x * size
                 hedge[s, m, kind] += y
                 scale[s, m, kind] += abs(y)
     if {(r["netting_set"], r["measure"]) for r in files} != {(r["netting_set"], r["measure"]) for r in expl}:
@@ -321,7 +331,12 @@ def check_files(d, b, prev_levels, now, prev_sens, m0, m1, files, expl):
         s, m = r["netting_set"], r["measure"]
         a, z = prev_levels.get(s, zero)[m], now.get(s, zero)[m]
         tol = 1e-6 * max(1.0, abs(a), abs(z)) + 1e-3
-        for what, x, y, eps in (("standard de D-1", r["standard_prev"], a, tol), ("standard de D", r["standard"], z, tol),
+        if (r["theta"] is not None) != rolled:
+            fail(f"{d}/{b}/{s}/{m}: explain_files {'sem' if rolled else 'com'} theta numa rodada de schema {schema}")
+        more = [("theta - standard de D-1", r["theta"] - r["standard_prev"], steps[s, m, "time"], tol)] if rolled else []
+        if rolled and m in ("cva", "dva"):  # os outros tambem dependem do funding, que a escada troca depois do credito
+            more.append(("market - theta", r["market"] - r["theta"], steps[s, m, "market"], tol))
+        for what, x, y, eps in (*more, ("standard de D-1", r["standard_prev"], a, tol), ("standard de D", r["standard"], z, tol),
                                 ("standard - pos", r["standard"] - r["pos"], position[s, m], tol),
                                 ("hedges de DV01", r["hedge_dv01"], hedge[s, m, "curve"], 1e-6 * scale[s, m, "curve"] + 1e-3),
                                 ("hedges de ativos", r["hedge_spot"], hedge[s, m, "spot"], 1e-6 * scale[s, m, "spot"] + 1e-3)):
@@ -436,7 +451,7 @@ def check_loaded(con, new):
                 a, z, sens, expl = levels(db, before, b), levels(db, d, b), load_sens(db, before, b), db.read("explain", d, b)
                 worst = max(worst, check_day(d, b, a, z, sens, shared + db.read("moves", d, b), expl))
                 if files := db.read("explain_files", d, b):
-                    check_files(d, b, a, z, sens, m0, m1, files, expl)
+                    check_files(d, b, a, z, sens, m0, m1, files, expl, shared, db.read("runs", d, b)[0]["schema"])
             except SystemExit as e:
                 raise SystemExit(f"{e}{hint}") from None
             checked += 1

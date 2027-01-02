@@ -346,9 +346,12 @@ static int run() {
         const GenericConfig cfg = sample::daily_config(400);
         const SetRun p0 = official_run(a, s, cfg), c0 = official_run(b, c, cfg);
         const SetExplain e = explain_set(a, &s, &p0, b, &c, &c0, market_moves(a, b), cfg);
-        Snapshot k = a;
-        k.hazard = b.hazard, k.own = b.own;
-        const Va4 pd_run = official_run(k, s, cfg).v;
+        Snapshot k = a;  // o pd parte do theta: a carteira de ontem em D, com a curva rolada
+        k.hazard = b.hazard, k.own = b.own, k.market = roll_market(a.market, b.day - a.day);
+        RatedSet q = s;
+        q.set.trades.clear();
+        for (const auto& t : s.set.trades) q.set.trades.push_back(*age(t, b.day - a.day, k.market, a.market));
+        const Va4 pd_run = official_run(k, q, cfg).v;
         check(std::fabs(total(e.files.pd) - total(pd_run)) < 1e-8 && std::fabs(total(e.files.explain_pd())) > 0.0, "arquivo pd com extinguisher = rodada cheia com o credito de hoje");
         Va4 sum = e.previous;
         double other_ = 0.0, pd = 0.0, pred = 0.0;

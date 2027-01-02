@@ -18,6 +18,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 |---|---|
 | [exemplo_a_mao.md](conceitos/exemplo_a_mao.md) (07) | XVA inteiro à mão em 4 cenários e 3 datas (`exemplo_a_mao`) |
 | [credito_csa_xva.md](conceitos/credito_csa_xva.md) (06) | Crédito, netting set, CSA, CVA, DVA, FCA/FBA e portfólio |
+| [theta_no_explain.md](conceitos/theta_no_explain.md) | O que é passagem do tempo no explain, por que a curva rola, e um dia refeito à mão |
 | [salto_cambio_default.md](conceitos/salto_cambio_default.md) | wrong-way risk com o dólar: salto do câmbio no default, com e sem CSA, e no extinguisher |
 | [fva_por_ftp.md](arquitetura/fva_por_ftp.md) | FVA para várias curvas de FTP sem nova simulação: o que gravar por netting set e quando a matriz de preços é necessária |
 
@@ -111,7 +112,8 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | A média fixa antes de pagar: isso muda o preço? | [asiaticas §2](conceitos/asiaticas.md#o-câmbio-fixa-antes-o-dinheiro-vem-depois): sim, pouco em 21 dias e bastante em 1 ano |
 | Preciso de grade diária para uma média diária? | [asiaticas §2](conceitos/asiaticas.md#2-a-média-é-diária-e-a-grade-é-mensal) |
 | Por que o XVA mudou de ontem para hoje? | [explain_diario §1](arquitetura/explain_diario.md#1-o-explain-é-uma-escada-de-reprecificações) |
-| Standard, market, pd, pos, cross, slippage: o que é cada um? | [explain_diario §1b](arquitetura/explain_diario.md#1b-a-mesma-variação-em-arquivos-standard-market-pd-pos) |
+| Standard, theta, market, pd, pos, cross, slippage: o que é cada um? | [explain_diario §1b](arquitetura/explain_diario.md#1b-a-mesma-variação-em-arquivos-standard-theta-market-pd-pos) |
+| O que é o theta, e por que a curva rola? | [theta_no_explain](conceitos/theta_no_explain.md) |
 | Como separo o dólar da commodity no hedge e no explain? | [explain_diario §1c](arquitetura/explain_diario.md#1c-fixing-oficial-e-commodity-em-dólar) |
 | Como provo um XVA antigo ao auditor? | [memoria_de_calculo](arquitetura/memoria_de_calculo.md) |
 | Quanto um trade novo custa em FVA? | [cotacao_intraday](arquitetura/cotacao_intraday.md) |
@@ -291,7 +293,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 
 **A rodada diária**
 - **Explain**: a variação de D-1 para D aberta por causa. **Slippage**: o que o hedge de ontem não cobriu.
-- **Standard, market, pd, pos**: as rodadas que trocam um grupo de dados por vez. **Cross**: o que sobra.
+- **Standard, theta, market, pd, pos**: as rodadas que trocam um grupo de dados por vez. **Theta**: só o tempo passou. **Cross**: o que sobra, mercado e PD mudando juntos.
 - **Vol dos VAs × vol do PFE**: implícita nos preços, histórica no limite.
 
 **AAD**

@@ -150,7 +150,7 @@ def summary(st, d, b, now):
              "v": {m: sig(x, 9) for m, x in now[r["netting_set"]].items()}} for r in st.read("netting_sets", d, b)]
 
 
-FILES = ("standard_prev", "market", "pd", "pos", "standard", "hedge_dv01", "hedge_spot", "hedge_vega", "hedge_funding")
+FILES = ("standard_prev", "market", "pd", "pos", "standard", "hedge_dv01", "hedge_spot", "hedge_vega", "hedge_funding", "theta")
 
 
 def explain_day(st, d, b, prev, now, ex, own):
@@ -166,7 +166,7 @@ def explain_day(st, d, b, prev, now, ex, own):
             "now": {s: [sig(v[m], 9) for m in VA] for s, v in now.items()},
             "rows": [[s, e, f, pick(q, "actual")] + ([pick(q, "predicted"), pick(q, "convexity")] if q["cva"]["predicted"] is not None else [])
                      for (s, _, e, f), q in steps.items()],
-            "files": [[r["netting_set"], r["measure"], *(sig(r[c], 9) for c in FILES)] for r in st.read("explain_files", d, b)],
+            "files": [[r["netting_set"], r["measure"], *(None if r[c] is None else sig(r[c], 9) for c in FILES)] for r in st.read("explain_files", d, b)],
             "events": [[r["netting_set"], r["type"], r["detail"]] for r in st.read("events", d, b)],
             "credit": [[s, e, sig(x / n, 4)] for (s, e), (x, n) in cred.items()]}
 
@@ -206,7 +206,7 @@ def build_explain(st, check):
             if check:
                 worst = max(worst, check_day(d, b, old_l[b], now, old_s[b], shared + own, ex))
                 if files := st.read("explain_files", d, b):
-                    check_files(d, b, old_l[b], now, old_s[b], old_m, new_m, files, ex)
+                    check_files(d, b, old_l[b], now, old_s[b], old_m, new_m, files, ex, shared, st.read("runs", d, b)[0]["schema"])
                 checked += 1
             out[d]["books"][b] = explain_day(st, d, b, old_l[b], now, ex, own)
         old_l, old_s, old_m, old_date = new_l, new_s, new_m, d

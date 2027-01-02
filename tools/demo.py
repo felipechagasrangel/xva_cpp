@@ -5,6 +5,7 @@
 Mercado, carteiras, smile, moedas, commodities, CDS e betas sao os ilustrativos do repositorio, nunca data/mercado_*.txt.
 """
 import argparse
+import sqlite3
 import subprocess
 import sys
 from contextlib import closing
@@ -21,7 +22,9 @@ PFE_QUANTILE, PATHS = 0.95, 5000  # os padroes do motor: uma demonstracao montad
 def current(db):
     if not db.is_file():
         return False
-    with closing(xva_db.connect(db)) as con:
+    with closing(sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)) as con:
+        if con.execute("PRAGMA user_version").fetchone()[0] != xva_db.VERSION or con.execute("SELECT min(schema) FROM runs").fetchone()[0] != xva_db.SCHEMAS[-1]:
+            return False  # de antes de uma mudanca de formato: remonta os dias, e as cotacoes ficam
         return set(con.execute("SELECT DISTINCT pfe_quantile, n_paths FROM runs")) == {(PFE_QUANTILE, PATHS)}
 
 

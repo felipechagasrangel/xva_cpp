@@ -96,11 +96,11 @@ sign = lambda r: -1 if r["measure"] == "dva" else 1
 check(abs(a - sum(sign(r) * r["actual"] for r in ex)) < 1e-3 and abs(a - p - s) < 1e-3 and a != 0, "visao slippage = explain dos CSVs")
 
 
-q = ask("SELECT sum(delta), sum(explain_market), sum(explain_pd), sum(explain_pos), sum(cross_term), sum(hedge_dv01), sum(slippage) FROM explain_terms WHERE measure = 'cva'")[0]
+q = ask("SELECT sum(delta), sum(explain_theta), sum(explain_market), sum(explain_pd), sum(explain_pos), sum(cross_term), sum(hedge_dv01), sum(slippage) FROM explain_terms WHERE measure = 'cva'")[0]
 f = [r for d in D[1:] for b in st.parts[d] for r in st.read("explain_files", d, b) if r["measure"] == "cva"]
 s = {k: sum(r[k] for r in f) for k in xd.FILES}
-want = [s["standard"] - s["standard_prev"], s["market"] - s["standard_prev"], s["pd"] - s["standard_prev"], s["standard"] - s["pos"]]
-want += [want[0] - sum(want[1:4]), s["hedge_dv01"], want[1] - s["hedge_dv01"] - s["hedge_spot"]]
+want = [s["standard"] - s["standard_prev"], s["theta"] - s["standard_prev"], s["market"] - s["theta"], s["pd"] - s["theta"], s["standard"] - s["pos"]]
+want += [want[0] - sum(want[1:5]), s["hedge_dv01"], want[2] - s["hedge_dv01"] - s["hedge_spot"]]
 check(all(abs(x - y) < 1e-3 for x, y in zip(q, want)) and all(q), "visao explain_terms = as contas da mesa sobre os arquivos")
 
 
@@ -137,12 +137,15 @@ prof = lambda d: ("xva_profile", d, shift(3, f"{ns},0,", 1000))  # acompanha o C
 files = lambda col: ("explain_files", D[4], shift(col, f"{ns},cva,", 1000))
 refused("standard de D-1 diferente do oficial recusado", "standard de D-1", files(2))
 refused("pos que nao bate com os degraus de posicao recusado", "standard - pos", files(5))
+refused("theta que nao bate com o degrau do tempo recusado", "theta - standard", files(11))
+refused("market que nao bate com os degraus de mercado recusado", "market - theta", files(3))
+refused("rodada nova sem theta recusada", "sem theta", ("explain_files", D[4], lambda x: "\n".join(l.rstrip("\r").rsplit(",", 1)[0] for l in x.strip().split("\n")) + "\n"))
 refused("hedge de DV01 que nao sai das sensibilidades recusado", "DV01", files(7))
 refused("CVA adulterado recusado", "por periodo", ("measures", D[4], shift(2, f"{ns},cva,", 1000)))
 refused("CVA adulterado nas duas tabelas recusado", "efeitos", ("measures", D[4], shift(2, f"{ns},cva,", 1000)), prof(D[4]))
 refused("sensibilidade adulterada recusada", "previsto", ("sensitivities", D[1], shift(5, f"{ns},curve,DI,3,", 1e4)))
 pair = lambda d: (("measures", d, shift(2, f"{ns},cva,", 1000)), ("explain", d, shift(5, f"{ns},0,time,,cva,", 1000)), prof(d),
-                  ("explain_files", d, lambda x: shift(5, f"{ns},cva,", 1000)(shift(6, f"{ns},cva,", 1000)(x))))
+                  ("explain_files", d, lambda x: shift(3, f"{ns},cva,", 1000)(shift(4, f"{ns},cva,", 1000)(shift(11, f"{ns},cva,", 1000)(shift(5, f"{ns},cva,", 1000)(shift(6, f"{ns},cva,", 1000)(x)))))))
 refused("refazer D sem refazer D+1 e recusado, com a dica", "foi refeita", *pair(D[2]))
 refused("fluxo adulterado recusado", "fluxos somam", ("cashflows", D[4], shift(7, f"{ns},", 1000)))
 refused("XVA por periodo adulterado recusado", "por periodo", prof(D[4]))
@@ -173,12 +176,38 @@ check(err is None and "sem CARTEIRA_2" in out, "carteira que ainda nao terminou:
 move(tmp / "run.csv", run)
 load()
 
+# ---- rodada do schema 5: sem theta, com market, pd e hedges na data e no prazo de D-1
+undo = []
+for a, d in zip(D, D[1:]):
+    m0, m1 = xva_db.market_levels(st, a), xva_db.market_levels(st, d)
+    for b in st.parts[d]:
+        h = {}
+        for (s, kind, f, k), (_, v) in xva_db.load_sens(st, a, b).items():
+            if kind in ("curve", "spot", "future"):
+                x, z = m0[kind, f, k], m1[kind, f, k]
+                for m, y in zip(xva_db.VA, v):
+                    h[s, m, kind == "curve"] = h.get((s, m, kind == "curve"), 0.0) + y * (z - x) * (100 / x if kind == "spot" else 1e4)
+
+        def strip(x, h=h):
+            head, *rows = [l.rstrip("\r").split(",") for l in x.strip().split("\n")]
+            return "\n".join(",".join(r) for r in [head[:-1], *([*r[:7], repr(h.get((r[0], r[1], True), 0.0)), repr(h.get((r[0], r[1], False), 0.0)), *r[9:11]] for r in rows)]) + "\n"
+        undo += [edit("explain_files", d, strip, b), edit("runs", d, lambda x: re.sub(r"\n6,", "\n5,", x), b)]
+err, _ = load()
+o = ask("SELECT count(*), count(explain_theta), max(abs(explain_market - (market - f.standard_prev))) FROM explain_terms JOIN explain_files f USING (date, portfolio, netting_set, measure)")[0]
+with contextlib.redirect_stdout(io.StringIO()):
+    page = xd.build_explain(xva_db.Store(store), check=True)["data"][D[4]]["books"]["CARTEIRA_1"]["files"]
+check(err is None and o[0] > 0 and o[1:] == (0, 0.0) and all(r[-1] is None for r in page), f"rodada do schema 5: continua valendo, sem theta e com a regra antiga {err or ''}")
+for u in undo:
+    u()
+load()
+check(rest(dump()) == rest(before), "rodadas novas de volta: o mesmo banco de antes")
+
 # ---- rodada antiga (schema 1), gravada antes de fluxos, estresse, periodo e limite
 for t in xva_db.VIEW_TABLES:
     move(store / t, tmp / t)
 err, _ = load()
 check(err is not None and "falta" in err, "rodada nova sem os fluxos recusada")
-undo = [edit("runs", d, lambda x: re.sub(r"\n5,(.*),\w*,\w*\n", r"\n1,\1\n", x.replace(",va_vols,pfe_vols", "")), b) for d in D for b in xva_db.Store(store).parts[d]]
+undo = [edit("runs", d, lambda x: re.sub(r"\n6,(.*),\w*,\w*\n", r"\n1,\1\n", x.replace(",va_vols,pfe_vols", "")), b) for d in D for b in xva_db.Store(store).parts[d]]
 err, out = load()
 x = xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]
 check(err is None and x["vols"] == ["", ""] and ask("SELECT count(*) FROM cashflows")[0][0] == 0 and x["flows"] == [] and x["limit"] is None, "rodada antiga continua valendo, sem as visoes novas")
@@ -351,6 +380,7 @@ with closing(sqlite3.connect(path)) as con:
         w.execute("COMMIT")
     check(count() == before and con.execute("SELECT count(*) FROM explain_terms").fetchone()[0] == 0, "banco da versao 8 atualizado: ganha explain_files e explain_terms")
     con.execute("DROP VIEW explain_terms")
+    con.execute("ALTER TABLE explain_files DROP COLUMN theta")
     con.execute("CREATE VIEW explain_terms AS SELECT date, market - standard_prev - hedge_dv01 AS slippage FROM explain_files")
     con.execute("ALTER TABLE quote_trades DROP COLUMN pair")
     con.execute("ALTER TABLE quote_trades DROP COLUMN quantity")
@@ -363,6 +393,7 @@ with closing(sqlite3.connect(path)) as con:
     con.commit()
     with closing(xva_db.connect(path, write=True)) as w:
         w.execute("COMMIT")
+    check("theta" in con.execute("SELECT sql FROM sqlite_master WHERE name = 'explain_files'").fetchone()[0], "e explain_files ganha a coluna theta")
     check(count() == before and "hedge_spot AS slippage" in con.execute("SELECT sql FROM sqlite_master WHERE name = 'explain_terms'").fetchone()[0], "banco da versao 9 atualizado: slippage com o hedge de cambio")
 
 print(f"\n{failures} FALHA(S)" if failures else "\nTUDO OK")

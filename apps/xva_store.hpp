@@ -192,12 +192,12 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
     if (!previous_date.empty()) {
         Table xp(root, "explain", d, b.id, "netting_set,step,effect,factor,measure,actual,predicted,convexity");
         Table ev(root, "events", d, b.id, "netting_set,type,detail");
-        Table fi(root, "explain_files", d, b.id, "netting_set,measure,standard_prev,market,pd,pos,standard,hedge_dv01,hedge_spot,hedge_vega,hedge_funding");
+        Table fi(root, "explain_files", d, b.id, "netting_set,measure,standard_prev,market,pd,pos,standard,hedge_dv01,hedge_spot,hedge_vega,hedge_funding,theta");
         for (const auto& x : b.explain) {
             extra += x.runs;
             const DayFiles& f = x.files;
             for (std::size_t m = 0; m < 4; ++m)
-                fi.row(x.id, kVaNames[m], f.standard_prev[m], f.market[m], f.pd[m], f.pos[m], f.standard[m], f.hedge_dv01[m], f.hedge_spot[m], f.hedge_vega[m], f.hedge_funding[m]);
+                fi.row(x.id, kVaNames[m], f.standard_prev[m], f.market[m], f.pd[m], f.pos[m], f.standard[m], f.hedge_dv01[m], f.hedge_spot[m], f.hedge_vega[m], f.hedge_funding[m], f.theta[m]);
             for (std::size_t k = 0; k < x.rows.size(); ++k)
                 for (std::size_t m = 0; m < 4; ++m) {
                     const auto& r = x.rows[k];
@@ -215,7 +215,7 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         mv.save();
     }
     Table ru(root, "runs", d, b.id, "schema,previous_date,n_paths,seed,grid,pfe_quantile,mta_smooth,seconds_official,seconds_explain,explain_runs,va_vols,pfe_vols");
-    ru.row(5, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
+    ru.row(6, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
            cfg.mta_smooth, b.seconds_official, b.seconds_explain, extra, s.market.vol_source, s.pfe ? s.pfe->vol_source : s.market.vol_source);
     ru.save();
 }

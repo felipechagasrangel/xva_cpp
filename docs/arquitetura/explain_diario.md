@@ -56,28 +56,32 @@ A ordem afeta os números: o termo cruzado entre dois fatores cai no que anda de
 
 ---
 
-## 1b. A mesma variação em arquivos: standard, market, pd, pos
+## 1b. A mesma variação em arquivos: standard, theta, market, pd, pos
 
 A escada acumula as trocas. A outra leitura, comum nas mesas, troca **um grupo por vez, sempre a partir de uma rodada cheia**. É a primeira aba de `explain.html`.
 
 | Arquivo | Dados |
 |---|---|
 | `standard` | nenhum bump: a rodada oficial do dia (há um de D-1 e um de D0) |
-| `market` | tudo de D-1, com o mercado de D0 |
-| `pd` | tudo de D-1, com as curvas de PD e os ratings de D0 |
+| `theta` | a carteira de D-1 na data D0, sem nenhuma novidade: a curva de ontem rolada |
+| `market` | o `theta`, com o mercado de D0 |
+| `pd` | o `theta`, com as curvas de PD e os ratings de D0 |
 | `pos` | tudo de D0, com a posição de D-1 |
 
 ```
 delta          = standard D0 - standard D-1
-explain_market = market - standard D-1
-explain_pd     = pd - standard D-1
+explain_theta  = theta - standard D-1
+explain_market = market - theta
+explain_pd     = pd - theta
 explain_pos    = standard D0 - pos
-cross          = delta - (explain_market + explain_pd + explain_pos)
+cross          = delta - (explain_theta + explain_market + explain_pd + explain_pos)
 slippage       = explain_market - hedges D-1 (DV01 e câmbio)
 ```
 
-**Exemplo** (CARTEIRA_1 do demo, em R$ mil): standard vai de 1.777,7 para 1.745,3, com market 1.747,7, pd 1.787,8 e pos 1.747,0.
-delta −32,4 = market −30,0 + pd +10,1 + pos −1,7 + cross −10,9 (há arredondamento).
+**Por que assim,** com um dia refeito à mão: [theta_no_explain.md](../conceitos/theta_no_explain.md). Em uma frase: se ontem a curva previa 10,02% para aquele vencimento e hoje a taxa é 10,02%, não houve movimento de mercado, só passou um dia.
+
+**Exemplo** (CARTEIRA_1 do demo em 19/01/2026, total dos VAs, em R$ mil, com 2.000 cenários):
+delta +70,3 = theta −2,8 + market +81,1 + pd +0,1 + pos −8,1 + cross −0,0.
 
 **O que cai em cada arquivo.** Os nomes não definem tudo; aqui ficou assim:
 
@@ -86,26 +90,30 @@ delta −32,4 = market −30,0 + pd +10,1 + pos −1,7 + cross −10,9 (há arre
 | Curvas, câmbio, ativos, vols, correlações, FTP, remuneração do colateral | `market` |
 | Curvas de PD dos clientes, dos terceiros (extinguisher) e a nossa; rating; LGD | `pd` |
 | Trades novos e encerrados, aditivos, CSA | `pos` |
-| Passagem do tempo | `cross` |
+| Passagem do tempo, rolagem da curva, fluxos pagos e vencimentos | `theta` |
+| Fixing oficial diferente do fechamento | `market` |
 
-**O cross não é só termo cruzado.** `market` e `pd` ficam na data de D-1, então nenhum dos dois vê o dia passar. No exemplo, o tempo sozinho vale −11,0 dos −10,9. A tela mostra os dois números lado a lado. Se o cross for grande e o tempo não explicar, mercado e PD (ou posição) andaram muito juntos.
+**O cross é só termo cruzado:** mercado e PD mudando juntos. Em dia calmo fica perto de zero. Em dia de estresse pode ser grande, e é informação.
 
-**O hedge usa a variação no mesmo prazo**, sem descontar a rolagem da curva, porque a data do `market` não anda. Na escada, desconta. Por isso o previsto das duas abas difere um pouco.
+**O hedge usa a variação contra a curva já rolada**, a mesma referência de `market`. É também a da escada, então o previsto das duas abas é o mesmo.
 
-**O hedge é DV01 e câmbio.** `market` inclui o câmbio, então o hedge dele precisa entrar na conta: nas carteiras do demo, só com DV01 o slippage do maior dia seria de 108 mil, e com os dois é de 4 mil. Outros ativos (ações, índice de inflação, preço e curva futura das commodities) entram junto com o câmbio. O filtro **Hedges** troca a conta: só DV01, DV01 com câmbio e ativos (padrão), mais vols, ou tudo com funding.
+**O hedge é DV01 e câmbio.** `market` inclui o câmbio, então o hedge dele precisa entrar na conta: na CARTEIRA_2 do demo em 16/01/2026, o dia que mais mudou, só com DV01 o slippage seria de 70 mil, e com os dois é de 8 mil. Outros ativos (ações, índice de inflação, preço e curva futura das commodities) entram junto com o câmbio. O filtro **Hedges** troca a conta: só DV01, DV01 com câmbio e ativos (padrão), mais vols, ou tudo com funding.
 
 **Da escada para os arquivos:**
 
 | Termo | Na escada |
 |---|---|
 | `explain_pos` | `exits` + `entries` + `other`, exatamente |
-| `explain_market` | perto de `delta` + `vol` + `funding`. O `delta` da escada é só curvas e ativos; o da mesa é a variação total |
+| `explain_market` | `delta` + `fixing` + `vol`, exatamente em CVA e DVA; em FVA e ColVA, mais o `funding`, que a escada mede depois do crédito. O `delta` da escada é só curvas e ativos; o da mesa é a variação total |
 | `explain_pd` | perto de `pd` + `rating` + `own_credit` |
-| `cross` | `time` e o que a ordem da escada espalha pelos degraus |
+| `explain_theta` | `time`, exatamente |
+| `cross` | o que a ordem da escada espalha pelos degraus de crédito e funding |
 
 Netting set novo ou encerrado fica todo em `explain_pos`.
 
-**Custo:** uma simulação a mais por netting set, a do `market` (17% do CPU do explain no demo). O `pd` só reintegra os perfis, exceto com extinguisher, que pede outra simulação. O `pos` já é um degrau da escada. Sem AAD, o ganho é o mesmo: o arquivo `pd` não precisa de simulação nova se os perfis de exposição do `standard` de D-1 estiverem guardados.
+**Custo:** nenhuma simulação a mais. `theta`, `market` e `pos` já são degraus da escada, e o `pd` só reintegra os perfis do `theta`, exceto com extinguisher, que pede outra simulação. Sem a escada e sem AAD, são duas rodadas cheias na data D0 (`theta` e `market`), e o `pd` sai de graça se os perfis do `theta` estiverem guardados.
+
+**Rodadas antigas.** Até `runs.schema = 5` não havia theta: `market` e `pd` ficavam na data de D-1, os hedges comparavam no mesmo prazo, e o tempo caía no `cross`. Elas continuam abrindo, com aviso na tela. Os termos dos dois períodos não são comparáveis.
 
 Os valores ficam em `explain_files`, e os termos na visão `explain_terms` do banco.
 
@@ -121,7 +129,7 @@ Os valores ficam em `explain_files`, e os termos na visão `explain_terms` do ba
 | a PTAX do dia não é o fechamento de hoje | `fixing` |
 | aquele dia da média deixou de ser risco | nas sensibilidades de hoje, já sem aquele dia |
 
-O degrau `fixing` não tem previsto: nenhuma sensibilidade de ontem o cobre. Nos arquivos da mesa ele cai no `cross`, junto com a passagem do tempo, porque `market` fica na data de D-1. No demo ele vale poucos reais no XVA. No MtM pesa bem mais: ver o exemplo em [ptax_e_fixings.md](../conceitos/ptax_e_fixings.md#2-exemplo).
+O degrau `fixing` não tem previsto: nenhuma sensibilidade de ontem o cobre. Nos arquivos da mesa ele está em `explain_market`. No demo ele vale poucos reais no XVA. No MtM pesa bem mais: ver o exemplo em [ptax_e_fixings.md](../conceitos/ptax_e_fixings.md#2-exemplo).
 
 **Commodity.** O motor simula o preço em reais, mas o explain separa três causas: o dólar (`USDBRL`), o preço em US$ (`BRENT`) e a curva futura (`BRENT curva`, inclinação em bp ao ano). A tabela do que se move e do que fica parado está em [commodities.md](../conceitos/commodities.md#4-riscos).
 
@@ -195,7 +203,7 @@ Uma pasta por tabela e por data, um arquivo por carteira. Várias máquinas grav
 | `market` | fator, balde | nível do dia (parte `mercado`), inclusive os fixings oficiais (`kind = fixing`) |
 | `moves` | fator, balde | ontem (rolado), hoje, variação |
 | `explain` | netting set, degrau, medida | realizado, previsto, convexidade |
-| `explain_files` | netting set, medida | standard de D-1, market, pd, pos, standard de D0 e os hedges de D-1 (DV01, ativos, vols, funding) |
+| `explain_files` | netting set, medida | standard de D-1, market, pd, pos, standard de D0, os hedges de D-1 (DV01, ativos, vols, funding) e theta |
 | `events` | evento | trade novo, encerrado, vencido, rating, CSA |
 | `cashflows` | trade, pagamento | indexador, data, valor esperado, valor presente, amortização |
 | `xva_profile` | netting set, período | CVA, DVA, FVA e ColVA que nascem no período |

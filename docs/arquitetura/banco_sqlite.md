@@ -98,12 +98,12 @@ Medido com 120 datas, 4 carteiras e 16 netting sets (1,06 milhão de linhas): ba
 
 Código: `tools/xva_db.py` (esquema, carga, conferência), `tools/xva_dashboards.py` (telas). Teste: `tests/test_xva_db.py`.
 
-**Banco de uma versão anterior.** A leitura pede uma carga nova, e `xva_db.py load` acrescenta o que falta sem apagar nada. A versão 8 trouxe `runs.va_vols` e `runs.pfe_vols`, a origem da vol dos VAs e do PFE. A versão 9 trouxe a tabela `explain_files` e a visão `explain_terms`; a 10 pôs o hedge de câmbio no slippage dela. A versão 11 trouxe `quote_trades.pair` e `quote_events.premise`, os pares cuja taxa era premissa na hora da aprovação. A versão 14 trouxe `quote_trades.level2`, o segundo strike de collar e spread. A versão 15 trouxe `quote_trades.barrier` e `quote_trades.monitoring`.
+**Banco de uma versão anterior.** A leitura pede uma carga nova, e `xva_db.py load` acrescenta o que falta sem apagar nada. A versão 8 trouxe `runs.va_vols` e `runs.pfe_vols`, a origem da vol dos VAs e do PFE. A versão 9 trouxe a tabela `explain_files` e a visão `explain_terms`; a 10 pôs o hedge de câmbio no slippage dela. A versão 11 trouxe `quote_trades.pair` e `quote_events.premise`, os pares cuja taxa era premissa na hora da aprovação. A versão 14 trouxe `quote_trades.level2`, o segundo strike de collar e spread. A versão 15 trouxe `quote_trades.barrier` e `quote_trades.monitoring`. A versão 16 trouxe `explain_files.theta`: nas rodadas antigas ele fica vazio, e `explain_terms` usa a regra antiga para elas ([quebra da série](../conceitos/theta_no_explain.md#7-como-replicar-em-outro-sistema)).
 
 **Os termos da mesa** ([definições](explain_diario.md)) por carteira e dia. Em SQL, `cross` se chama `cross_term`, porque `CROSS` é palavra reservada:
 
 ```sql
-SELECT date, portfolio, sum(delta), sum(explain_market), sum(explain_pd), sum(explain_pos), sum(cross_term), sum(slippage)
+SELECT date, portfolio, sum(delta), sum(explain_theta), sum(explain_market), sum(explain_pd), sum(explain_pos), sum(cross_term), sum(slippage)
 FROM explain_terms WHERE measure = 'cva' GROUP BY date, portfolio;
 ```
 

@@ -206,21 +206,60 @@ int main() {
             for (double& h : z.own.hazard.values) h *= 1.1;
             const auto x = explain_one(d0, z, n, cfg);
             const DayFiles& f = x.files;
-            Snapshot m = d0, p = d0;
+            const int days = z.day - d0.day;
+            auto aged = [&](const GenericMarket& to, const OfficialFixings* official = nullptr) {  // a carteira de D-1, na data de D
+                RatedSet s = sets[n];
+                s.set.trades.clear();
+                for (const auto& k : sets[n].set.trades)
+                    if (auto a = age(k, days, to, d0.market, official, z.day)) s.set.trades.push_back(std::move(*a));
+                return s;
+            };
+            Snapshot t = d0;
+            t.market = roll_market(d0.market, days);
+            Snapshot m = t, p = t;
             m.market = z.market, m.fund = z.fund, m.col_rec = z.col_rec, m.col_post = z.col_post;
             p.hazard = z.hazard, p.own = z.own;
-            RatedSet q = sets[n], old = c;
+            RatedSet q = aged(t.market), old = c;
             q.rating = c.rating, q.set.lgd = c.set.lgd;
             old.set.trades.pop_back();
             const Va4 a = official_run(d0, sets[n], cfg).v, b = official_run(z, c, cfg).v;
-            gap = std::max({gap, dist(f.standard_prev, a), dist(f.standard, b), dist(f.market, official_run(m, sets[n], cfg).v), dist(f.pd, official_run(p, q, cfg).v),
+            gap = std::max({gap, dist(f.standard_prev, a), dist(f.standard, b), dist(f.theta, official_run(t, aged(t.market), cfg).v), dist(f.market, official_run(m, aged(z.market, &z.fixings), cfg).v), dist(f.pd, official_run(p, q, cfg).v),
                             dist(f.pos, official_run(z, old, cfg).v)});
             step = std::max(step, dist(f.explain_pos(), row(x, Effect::Entries)->actual));
-            Va4 back = f.explain_market();
-            add(back, f.explain_pd()), add(back, f.explain_pos()), add(back, f.cross());
+            Va4 back = f.explain_theta();
+            add(back, f.explain_market()), add(back, f.explain_pd()), add(back, f.explain_pos()), add(back, f.cross());
             cross = std::max(cross, dist(back, x.current - x.previous));
         }
-        check(gap < 1e-6 && step < 1e-6 && cross < 1e-6, fmt("standard, market, pd e pos = rodadas cheias montadas a mao (dif. %.0e)", gap));
+        check(gap < 1e-6 && step < 1e-6 && cross < 1e-6, fmt("standard, theta, market, pd e pos = rodadas cheias montadas a mao (dif. %.0e)", gap));
+    }
+    for (int days : {1, 3, 25}) {  // dia sem surpresa: os forwards de ontem se realizam, e spots, credito, funding e posicao param
+        double rest = 0.0, theta = 0.0, gap = 0.0, hedge = 0.0;
+        for (std::size_t n = 0; n < sets.size(); ++n) {
+            Snapshot z = d0;
+            z.day += days, z.market = roll_market(d0.market, days);
+            auto& s = z.books[0].sets[n].set;
+            s.trades.clear();
+            for (const auto& k : sets[n].set.trades)
+                if (auto a = age(k, days, z.market, d0.market)) s.trades.push_back(std::move(*a));
+            const SetExplain x = explain_one(d0, z, n, cfg);
+            const DayFiles& f = x.files;
+            rest = std::max({rest, size(f.explain_market()), size(f.explain_pd()), size(f.explain_pos()), size(f.cross())});
+            hedge = std::max({hedge, size(f.hedge_dv01), size(f.hedge_spot), size(f.hedge_vega), size(f.hedge_funding)});
+            theta = std::max(theta, size(f.explain_theta())), gap = std::max(gap, dist(f.delta(), f.explain_theta()));
+        }
+        check(theta > 1.0 && rest < 1e-6 && gap < 1e-6 && hedge == 0.0, fmt("%.0f dia(s) sem surpresa: o delta inteiro e theta; market, pd, pos, cross e hedges sao zero (%.0e)", days, rest));
+    }
+    {  // a curva parada por prazo, no mesmo dia sem surpresa, acusaria um movimento: e o que a curva rolada evita
+        const auto &f = d0.market.curves[0].f0, r = roll_curve(f, 1);
+        double fake = 0.0;
+        for (std::size_t j = 0; j + 1 < f.size(); ++j) fake = std::max(fake, std::fabs(r[j] - f[j]));
+        double off = 0.0;  // -ln do desconto (em dias) ate o mesmo vencimento: pela curva de ontem, menos o dia que passou, e pela rolada
+        for (int m = 1; m <= 23; ++m) {
+            double a = -f[0], b = 0.0;
+            for (int j = 0; j < m; ++j) a += 21.0 * f[j], b += 21.0 * r[j];
+            off = std::max(off, std::fabs(a + f[m] - b));
+        }
+        check(fake > 1e-5 && off < 1e-12, fmt("curva rolada: o desconto ate cada vencimento nao muda (%.0e), embora a taxa no mesmo prazo ande ate %.1f bp", off, 1e4 * fake));
     }
     {  // um grupo por vez, na mesma data: os outros termos e o cross sao zero
         std::size_t n = 0;
