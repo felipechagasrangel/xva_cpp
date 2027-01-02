@@ -2,7 +2,7 @@
 
 Uma carteira é uma **pasta de CSVs**. O programa `calcular_carteira` lê a pasta, confere, e calcula MtM, CVA, DVA, FVA, ColVA, EPE, ENE e PFE. Nada é inventado no caminho: o que falta vira erro.
 
-Exemplo completo, com números inventados e todos os produtos: [data/carteira_exemplo](../../data/carteira_exemplo). Quem ainda vai transformar dados de outro sistema neste formato começa em [guia_de_adapters.md](guia_de_adapters.md).
+Exemplo completo, com números inventados e todos os produtos: [data/carteira_exemplo](../../data/carteira_exemplo). Quem ainda vai transformar dados de outro sistema neste formato começa em [como_preencher_a_entrada.md](como_preencher_a_entrada.md) e segue em [guia_de_adapters.md](guia_de_adapters.md).
 
 ```powershell
 .\build\Release\calcular_carteira.exe data/carteira_exemplo --validar

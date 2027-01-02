@@ -83,6 +83,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | Arquivo | Tema |
 |---|---|
 | [formato_da_carteira.md](integracao/formato_da_carteira.md) | A pasta de CSVs que o `calcular_carteira` lê: cada arquivo, coluna, unidade e convenção, e a comparação com outro sistema |
+| [como_preencher_a_entrada.md](integracao/como_preencher_a_entrada.md) | Diretrizes para o código que monta a pasta: ordem, unidades, zero e vazio, um construtor mínimo, e os erros que a conferência não pega |
 | [guia_de_adapters.md](integracao/guia_de_adapters.md) | Como transformar a exportação de um sistema nessa pasta, em que ordem conferir e o que cada diferença costuma ser |
 | [convencoes_modelo.md](integracao/convencoes_modelo.md) | Perguntas a responder, com prova, antes de escrever um adapter |
 | [tarefas](integracao/tarefas/README.md) | A integração em oito tarefas curtas, uma por sessão |

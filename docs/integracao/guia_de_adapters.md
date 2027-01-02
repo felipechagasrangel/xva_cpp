@@ -13,6 +13,8 @@ py tools/integracao/adapter_exemplo.py data/adapter_exemplo out/adapter_exemplo
 .\build\Release\calcular_carteira.exe out/adapter_exemplo --validar
 ```
 
+Vai escrever o seu próprio código, em vez de copiar o exemplo? As diretrizes, e os erros que a conferência não pega, estão em [como_preencher_a_entrada.md](como_preencher_a_entrada.md).
+
 ## 1. Onde fica cada coisa
 
 | Lugar | Conteúdo |
