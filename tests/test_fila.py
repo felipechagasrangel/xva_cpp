@@ -12,13 +12,12 @@ import sys
 import tempfile
 import threading
 import time
-import types
-from collections import deque
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import calculadora  # noqa: E402
+from pika_falso import broker  # noqa: E402 - entra no lugar do pika
 import xva_http  # noqa: E402
 import xva_queue as xf  # noqa: E402
 import xva_quotes as xq  # noqa: E402
@@ -212,114 +211,7 @@ check(calc.file({**blob, "name": "../../fora.csv"}, desk.queue.fetch).parent.nam
 server.shutdown()
 
 
-# ---- RabbitMQ de mentira --------------------------------------------------------------------------------------------
-class Lost(Exception):
-    pass
-
-
-class Broker:
-    def __init__(self):
-        self.queues, self.log, self.cut, self.tag, self.lock = {}, [], 0, 0, threading.RLock()
-
-
-broker = Broker()
-
-
-class Channel:
-    def __init__(self, con):
-        self.con, self.unacked, self.consumers = con, {}, []
-
-    def queue_declare(self, name, passive=False, durable=False, arguments=None):
-        with broker.lock:
-            if not passive:
-                assert durable and arguments["x-queue-type"] == "quorum"
-                broker.queues.setdefault(name, (deque(), arguments))
-            n = len(broker.queues[name][0])
-        return types.SimpleNamespace(method=types.SimpleNamespace(consumer_count=1, message_count=n))
-
-    def confirm_delivery(self):
-        self.confirm = True
-
-    def basic_qos(self, prefetch_count):
-        self.qos = prefetch_count
-
-    def basic_publish(self, exchange, routing, body, properties, mandatory):
-        assert exchange == "" and self.confirm and mandatory and properties["delivery_mode"] == 2
-        with broker.lock:
-            broker.queues[routing][0].append((body, 0))
-            broker.log.append(("guardou", routing))
-            if routing == xf.RESULTS and broker.cut:  # a conexao cai depois de guardar o resultado e antes da confirmacao
-                broker.cut -= 1
-                self.con.close()
-                raise Lost()
-
-    def pop(self, name):
-        with broker.lock:
-            q = broker.queues[name][0]
-            if not q or len(self.unacked) >= self.qos:
-                return None
-            broker.tag += 1
-            self.unacked[broker.tag] = (name, *q.popleft())
-            return types.SimpleNamespace(delivery_tag=broker.tag), {}, self.unacked[broker.tag][1]
-
-    def basic_get(self, name):
-        keep, self.qos = self.qos, 10**9  # o limite de entregas nao vale para a busca
-        m, self.qos = self.pop(name), keep
-        return m or (None, None, None)
-
-    def cancel(self):
-        pass  # aqui, consume so entrega quando pedem: nada fica preso
-
-    def back(self, tag):
-        name, body, n = self.unacked.pop(tag)
-        q, args = broker.queues[name]
-        if "x-delivery-limit" in args and n + 1 > args["x-delivery-limit"]:
-            broker.queues[args["x-dead-letter-routing-key"]][0].append((body, 0))
-        else:
-            q.appendleft((body, n + 1))
-
-    def basic_ack(self, tag):
-        with broker.lock:
-            broker.log.append(("confirmou", self.unacked.pop(tag)[0]))
-
-    def basic_nack(self, tag, requeue):
-        with broker.lock:
-            self.back(tag)
-
-    def basic_consume(self, name, f):
-        self.consumers.append((name, f))
-
-    def consume(self, name, inactivity_timeout):
-        while True:
-            m = self.pop(name)
-            if not m:
-                time.sleep(0.05)
-            yield m or (None, None, None)
-
-
-class Connection:
-    def __init__(self, params):
-        self.channels = []
-
-    def channel(self):
-        self.channels.append(Channel(self))
-        return self.channels[-1]
-
-    def process_data_events(self, time_limit):
-        for c in self.channels:
-            for name, f in c.consumers:
-                while m := c.pop(name):
-                    f(c, *m)
-        time.sleep(min(time_limit, 0.02))
-
-    def close(self):
-        with broker.lock:
-            for c in self.channels:
-                for tag in list(c.unacked):
-                    c.back(tag)
-
-
-sys.modules["pika"] = types.SimpleNamespace(BlockingConnection=Connection, URLParameters=lambda u: u, BasicProperties=lambda **k: k, exceptions=types.SimpleNamespace(AMQPError=Lost))
+# ---- RabbitMQ de mentira (pika_falso.py) ----
 xf.RETRY = 0.1
 box = xf.Depot(tmp / "deposito")
 rq = xq.Desk(exe, tmp / "rabbit", 3, 400, None, **FILES, calculators=0, connect=lambda _, engine: xf.RabbitQueue("amqp://inventado", box, engine))
@@ -332,11 +224,11 @@ until(lambda: status(rq, q) != "pricing")
 first, second = (xf.requests_queue(rq.engine, x) for x in ("main", "stress"))
 until(lambda: ("confirmou", second) in broker.log, 5)
 check(status(rq, q) == "pending" and numbers(rq, q) == numbers(inside, q0), "RabbitMQ simulado: o mesmo resultado, digito a digito")
-back = [x for x in broker.log if x != ("confirmou", xf.RESULTS)]
+back = [x for x in broker.log if x != ("confirmou", xf.results_queue())]
 stored = confirmed = 0
 fair = True
 for what, where in back:  # as duas publicacoes e a calculadora correm juntas: a ordem entre elas varia, a regra nao
-    stored += (what, where) == ("guardou", xf.RESULTS)
+    stored += (what, where) == ("guardou", xf.results_queue())
     confirmed += what == "confirmou"
     fair = fair and confirmed <= stored <= confirmed + 1
 check(fair and stored == confirmed == 2, "cada pedido so e confirmado depois de o seu resultado estar guardado")
@@ -344,9 +236,9 @@ check([b for a, b in back if a == "confirmou"] == [first, second], "RabbitMQ sim
 broker.cut, broker.log = 1, []
 q = rq.submit(ASK)["id"]
 until(lambda: status(rq, q) != "pricing")
-until(lambda: not any(broker.queues[x][0] for x in (first, second, xf.RESULTS)) and ("confirmou", second) in broker.log, 20)
+until(lambda: not any(broker.queues[x][0] for x in (first, second, xf.results_queue())) and ("confirmou", second) in broker.log, 20)
 time.sleep(1.0)
-check(status(rq, q) == "pending" and count(rq, q, "priced") == count(rq, q, "stressed") == 1 and broker.log.count(("guardou", xf.RESULTS)) == 3, "a conexao caiu antes da confirmacao: calculou de novo, e o site ignorou o repetido")
+check(status(rq, q) == "pending" and count(rq, q, "priced") == count(rq, q, "stressed") == 1 and broker.log.count(("guardou", xf.results_queue())) == 3, "a conexao caiu antes da confirmacao: calculou de novo, e o site ignorou o repetido")
 gone = next(iter(box.folder.iterdir()))
 gone.rename(gone.with_suffix(".sumiu"))
 worker.work = tmp / "calc3"  # sem o arquivo guardado de antes

@@ -256,15 +256,33 @@ Todas as datas de pagamento desde o `inicio`, **inclusive as passadas**, em orde
 
 As três são líquidas de colateral. `epe` e `ene` saem **descontadas** até hoje, e a `ene` é positiva. `pfe` é o quantil da exposição na data, sem desconto.
 
+`epe` e `ene` saem nas datas mensais. O `pfe` sai também nas datas da grade do CSA, quando ela é mais curta que um mês.
+
 O desconto fica **dentro** da média, cenário a cenário. Se a referência traz a EPE sem desconto, multiplicá-la pelo desconto do `DI` só aproxima: exposição e juros andam juntos. Trate a sobra como diferença de definição.
+
+### `perfis_carteira.csv`: `nivel,id,data,medida,valor`
+
+As mesmas medidas para cada `carteira` e para o `total`, nas datas mensais. O `pfe` é o quantil da soma por cenário, e não a soma dos PFEs. Só sai com todos os netting sets calculados.
+
+### `perfis_diarios.csv` (com `--perfil-diario`): `nivel,id,data,pfe,origem`
+
+Um PFE por dia útil. `origem`: `calculado` ou `interpolado`. Como interpola, e onde erra: [distribuir.md](distribuir.md#4-as-datas-do-pfe).
+
+### `cenarios/` (com `--por-cenario`)
+
+A exposição e os VAs de cada cenário, para juntar vários jobs: [distribuir.md](distribuir.md).
 
 ### `sensibilidades.csv` (com `--sensibilidades`)
 
-Deltas, vegas e crédito de cada VA, por fator e faixa de prazo.
+Deltas, vegas e crédito de cada VA, por netting set, fator e faixa de prazo.
+
+### `sensibilidades_carteira.csv` (com `--sensibilidades`): `nivel,id,tipo,fator,faixa,anos,cva,dva,fva,colva,mva`
+
+A soma por `carteira` e do `total`. No crédito, cada netting set é um fator: fica uma linha por cliente. Só sai com todos os netting sets calculados.
 
 ## 8. Comparação com outro sistema
 
-`referencia.csv` (`nivel,id,medida,valor[,erro_padrao]`) e, se houver, `referencia_perfis.csv` (`netting_set,data,medida,valor`) ficam na própria pasta da carteira, com as mesmas chaves e **a mesma convenção de sinal** da saída.
+`referencia.csv` (`nivel,id,medida,valor[,erro_padrao]`) e, se houver, `referencia_perfis.csv` (`netting_set,data,medida,valor`) e `referencia_perfis_carteira.csv` (`nivel,id,data,medida,valor`) ficam na própria pasta da carteira, com as mesmas chaves e **a mesma convenção de sinal** da saída.
 
 | O que | Aceito se |
 |---|---|

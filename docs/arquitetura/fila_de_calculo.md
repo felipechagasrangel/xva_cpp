@@ -108,7 +108,8 @@ py tools/calculadora.py --fila rabbit --deposito PASTA_COMPARTILHADA
 
 - O site ainda precisa do programa `demo_quote` para montar a lista de carteiras ao abrir.
 - As carteiras são sintéticas e saem do próprio motor. Com carteira real, ela vira mais um arquivo do depósito.
-- Lote noturno na mesma fila atrasaria as cotações: use filas e calculadoras separadas.
 - O site escuta só em `127.0.0.1`. Com a fila do site, uma calculadora de outra máquina precisa de um túnel; entre máquinas, prefira o RabbitMQ.
+
+**Carteira inteira.** O lote noturno usa as mesmas peças em filas próprias, `carteira.pedidos`, `carteira.resultados` e `carteira.erros`, para não atrasar as cotações: [distribuir.md](../integracao/distribuir.md#9-pela-fila). Ligue as calculadoras dele em outras máquinas: na mesma, as duas disputariam os núcleos.
 
 Código: `tools/xva_queue.py` (filas e depósito), `tools/calculadora.py`, `tools/xva_quotes.py` (`enqueue` e `receive`). Teste: `tests/test_fila.py`.

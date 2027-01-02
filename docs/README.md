@@ -85,6 +85,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | Arquivo | Tema |
 |---|---|
 | [formato_da_carteira.md](integracao/formato_da_carteira.md) | A pasta de CSVs que o `calcular_carteira` lê: cada arquivo, coluna, unidade e convenção, e a comparação com outro sistema |
+| [distribuir.md](integracao/distribuir.md) | Carteira grande em vários jobs: o que se soma, o PFE da carteira, o perfil diário, a divisão por custo e a fila |
 | [como_preencher_a_entrada.md](integracao/como_preencher_a_entrada.md) | Diretrizes para o código que monta a pasta: ordem, unidades, zero e vazio, um construtor mínimo, e os erros que a conferência não pega |
 | [guia_de_adapters.md](integracao/guia_de_adapters.md) | Como transformar a exportação de um sistema nessa pasta, em que ordem conferir e o que cada diferença costuma ser |
 | [convencoes_modelo.md](integracao/convencoes_modelo.md) | Perguntas a responder, com prova, antes de escrever um adapter |
@@ -121,6 +122,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | Como separo o dólar da commodity no hedge e no explain? | [explain_diario §1c](arquitetura/explain_diario.md#1c-fixing-oficial-e-commodity-em-dólar) |
 | Como provo um XVA antigo ao auditor? | [memoria_de_calculo](arquitetura/memoria_de_calculo.md) |
 | Quanto um trade novo custa em FVA? | [cotacao_intraday](arquitetura/cotacao_intraday.md) |
+| Como dividir a carteira em várias máquinas, e juntar o PFE? | [distribuir](integracao/distribuir.md) |
 | Como atender mais cotações com mais máquinas? | [fila_de_calculo](arquitetura/fila_de_calculo.md) |
 | Vol histórica ou implícita? | [calibracao_e_medidas §3](conceitos/calibracao_e_medidas.md) |
 

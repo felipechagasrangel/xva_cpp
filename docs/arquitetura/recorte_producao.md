@@ -12,7 +12,7 @@ Este repositório tem duas partes misturadas: um **motor de XVA** que lê uma ca
 
 ## 1. Núcleo
 
-**62 arquivos C++, cerca de 14 mil linhas**, só com a biblioteca padrão. Não há Python, rede, banco nem biblioteca de terceiros.
+**66 arquivos C++, cerca de 14,5 mil linhas**, só com a biblioteca padrão. Não há Python, rede, banco nem biblioteca de terceiros.
 
 | Onde | O quê |
 |---|---|
@@ -20,11 +20,11 @@ Este repositório tem duas partes misturadas: um **motor de XVA** que lê uma ca
 | `include/qf/xasset/generic_mc.hpp` e `gmc/` | o motor: simulação, preço, CSA, VAs, sensibilidades |
 | `include/qf/xasset/`: `netting`, `market`, `scenarios`, `brl_swaps`, `linalg` e as fórmulas de opção | apoio do motor. Sem eles, ele não compila |
 | `include/qf/xasset/book_io/` e os construtores de mercado e trades que ele usa | leitura e conferência da carteira |
-| `apps/calcular_carteira.cpp`, `apps/comparar_referencia.cpp` | os dois programas |
+| `apps/calcular_carteira.cpp`, `apps/comparar_referencia.cpp`, `apps/agrupar_carteira.cpp` | os três programas. O último só é preciso para [distribuir a carteira](../integracao/distribuir.md) |
 
-Conferido em 02/01/2027: só com esses arquivos, copiados para uma pasta vazia, os dois programas compilam. O resultado da carteira de exemplo é o mesmo do repositório completo (diferença de 4e-9 real em R$ 13,6 milhões).
+Conferido em 02/01/2027: só com esses arquivos, copiados para uma pasta vazia, os três programas compilam. O resultado da carteira de exemplo é o mesmo do repositório completo (diferença de 4e-9 real em R$ 13,6 milhões).
 
-**Por onde a lista se confere:** siga os `#include` a partir dos dois programas.
+**Por onde a lista se confere:** siga os `#include` a partir dos três programas.
 
 ### O que ainda não se separa
 
@@ -49,7 +49,7 @@ Conferido em 02/01/2027: só com esses arquivos, copiados para uma pasta vazia, 
 | Parte | Situação |
 |---|---|
 | `tools/web/`, `xva_portal.py`, `xva_quotes.py`, `xva_dashboards.py` | telas de demonstração. **Sem login de verdade** |
-| `xva_db.py`, `xva_queue.py`, `calculadora.py` | banco SQLite e fila da demonstração |
+| `xva_db.py`, `xva_queue.py`, `calculadora.py`, `carteira_fila.py` | banco SQLite e fila da demonstração, com a da carteira |
 | `bolsa.py`, `memoria.py`, `ftp.py`, `vertices.py` | análises em cima do resultado gravado |
 | `mercado_b3.py`, `anbima_curvas.py` e a calibração | dados públicos para a demonstração |
 | `qf/models/`, `qf/products/`, `xva.hpp`, `hjm.hpp`, `wwr.hpp` e as demos | capítulos de estudo |

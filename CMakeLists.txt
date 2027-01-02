@@ -302,6 +302,9 @@ if(Python3_Interpreter_FOUND)
     # Fila de calculo: calculadoras em outro processo, quedas, repeticao e RabbitMQ (simulado)
     add_test(NAME fila COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/test_fila.py
              $<TARGET_FILE:demo_quote> ${CMAKE_BINARY_DIR}/fila)
+    # A carteira inteira pela fila: jobs, agrupamento, quedas e RabbitMQ (simulado)
+    add_test(NAME carteira_fila COMMAND ${Python3_EXECUTABLE} -X utf8 ${CMAKE_SOURCE_DIR}/tests/test_carteira_fila.py
+             $<TARGET_FILE:calcular_carteira> $<TARGET_FILE:agrupar_carteira> ${CMAKE_BINARY_DIR}/carteira_fila)
     # CSA bilateral e unilateral: tela (so com o Node), servidor, motor e banco
     find_program(NODE_EXECUTABLE node)
     if(NODE_EXECUTABLE)

@@ -139,17 +139,17 @@ def work(client, calc, stop=None, orphan=None):
         except Exception as e:  # noqa: BLE001 - sem resposta, o prazo vence e o pedido volta para a fila
             if isinstance(e, xva_queue.Rejected):
                 raise
-            print(f"{calc.name}: {job['quote']} volta para a fila ({type(e).__name__}: {e})", flush=True)
+            print(f"{calc.name}: {' '.join(map(str, xva_queue.key(job)))} volta para a fila ({type(e).__name__}: {e})", flush=True)
         finally:
             finished.set()
 
 
-def rabbit(url, depot, calc, idle=lambda: False):
+def rabbit(url, depot, calc, idle=lambda: False, kind=xva_queue.QUOTES):
     """Laco do RabbitMQ. O calculo roda em outra thread para esta manter a conexao viva; so ela fala com o RabbitMQ.
     Os pedidos principais chegam sozinhos; o estresse so e buscado quando nao ha nenhum deles esperando."""
     import pika
     pool = ThreadPoolExecutor(1)
-    main, stress = (xva_queue.requests_queue(calc.engine, p) for p in ("main", "stress"))
+    main, stress = (xva_queue.requests_queue(calc.engine, p, kind) for p in ("main", "stress"))
 
     def handle(c, ch, method, body):
         f = pool.submit(lambda: calc.run(json.loads(body), depot.get))
@@ -162,14 +162,14 @@ def rabbit(url, depot, calc, idle=lambda: False):
             ch.basic_nack(method.delivery_tag, requeue=True)
             c.process_data_events(time_limit=1)
             return
-        xva_queue.send(pika, ch, xva_queue.RESULTS, result)
+        xva_queue.send(pika, ch, xva_queue.results_queue(kind), result)
         ch.basic_ack(method.delivery_tag)  # so depois de o resultado estar guardado
 
     while not idle():
         try:
             c = pika.BlockingConnection(pika.URLParameters(url))
             ch = c.channel()
-            xva_queue.declare(ch, calc.engine)
+            xva_queue.declare(ch, calc.engine, kind)
             ch.confirm_delivery()
             ch.basic_qos(prefetch_count=1)  # um pedido por vez: o resto fica para as outras
             while not idle():
@@ -179,6 +179,8 @@ def rabbit(url, depot, calc, idle=lambda: False):
                         break
                     if method:
                         handle(c, ch, method, body)
+                        continue
+                    if stress == main:  # carteira: uma fila so
                         continue
                     spare = ch.basic_get(stress)
                     if spare[0]:
