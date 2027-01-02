@@ -108,7 +108,7 @@ O argumento opcional de cada demo é o número de caminhos.
 py tools/xva_portal.py --open
 ```
 
-Abre a página inicial, com carteira, explain, cotação, aprovação do FVA, histórico de cotações e os relatórios que existirem em `out/`. O menu do topo aparece em todas as telas. **Carteira** abre Sensibilidades e Explain; **Cotação** abre Nova cotação, Aprovação do FVA e Histórico de cotações. O botão no canto (sol ou lua) troca entre claro e escuro; até ser usado, vale o modo do sistema, e a escolha fica no navegador. O terminal mostra também um link só para o Sales, que não dá acesso ao resto. Para o banco da carteira e do explain, veja [Dashboards diários](#dashboards-diários-carteira-e-explain) abaixo.
+Abre a página inicial, com carteira, explain, cotação, aprovação do FVA, histórico de cotações e os relatórios que existirem em `out/`. O menu do topo aparece em todas as telas. **Carteira** abre Sensibilidades e Explain; **Cotação** abre Nova cotação, Aprovação do FVA, Histórico de cotações e Excluir cotações ([perfil admin](docs/arquitetura/cotacao_intraday.md#excluir-cotações-perfil-admin)). O botão no canto (sol ou lua) troca entre claro e escuro; até ser usado, vale o modo do sistema, e a escolha fica no navegador. O terminal mostra também um link só para o Sales, que não dá acesso ao resto. Para o banco da carteira e do explain, veja [Dashboards diários](#dashboards-diários-carteira-e-explain) abaixo.
 
 Cada tela também roda sozinha, como descrito a seguir. Não deixe `xva_portal.py` e `xva_quotes.py` abertos ao mesmo tempo sobre a mesma pasta: os dois numerariam as mesmas cotações.
 

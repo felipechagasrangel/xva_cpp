@@ -2,13 +2,15 @@
 
     py tools/xva_quotes.py --open
 
-Imprime dois enderecos, um para o Sales e outro para o Trader, cada um com a sua chave. O Sales monta
+Imprime tres enderecos, para o Sales, o Trader e o Admin, cada um com a sua chave. O Sales monta
 os trades e ve CVA, DVA e ColVA na hora; o FVA, e tudo de que ele poderia ser deduzido, so sai do
 servidor depois que o trader aprova. O trader ve a distribuicao do FVA, recota com ajustes e aprova pela
 media, por um percentil ou por um valor manual justificado.
 
 PROTOTIPO: escuta so em 127.0.0.1, e a chave no endereco faz o papel do login. Em producao, use o login
 corporativo e tire o nome do usuario dele, nao da tela.
+
+O admin, com uma terceira chave, exclui e restaura cotacoes. Excluir so esconde: e mais um evento, e nada e apagado do disco.
 
 Registro: <store>/quotes/date=AAAA-MM-DD/Q0001/ com request.csv, v1.json, v2.json, ... e events.jsonl.
 O estado da cotacao e deduzido dos eventos, que so crescem: e a trilha de auditoria.
@@ -205,11 +207,15 @@ class Desk:
         if r.returncode:
             raise RuntimeError((r.stderr or "calculo falhou").strip().removeprefix("erro: ")[:300])
 
-    def log(self, q, kind, user, **data):
+    def log(self, q, kind, user, folder=None, **data):
+        """`folder`: a pasta de outra data."""
         e = {"at": stamp(now()), "type": kind, "user": user, **data}
-        with open(self.dir / q / "events.jsonl", "a", encoding="utf-8") as f:
+        with open((folder or self.dir) / q / "events.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps(e, ensure_ascii=False) + "\n")
-        self.quotes[q].append(e)
+        if folder in (None, self.dir):
+            self.quotes[q].append(e)
+        else:
+            self.past.pop(folder.name, None)  # le de novo
 
     def state(self, q):
         return self.fold(self.quotes[q])
@@ -217,7 +223,7 @@ class Desk:
     @staticmethod
     def fold(events):
         """Dobra os eventos num estado: pricing, pending, approved, expired, rejected, won, lost ou error."""
-        s = {"status": "pricing", "version": 0, "adjust": {}, "approval": None, "error": None, "reason": None, "outcome": None, "stress": None, "inputs": None, "config": {}}
+        s = {"status": "pricing", "version": 0, "adjust": {}, "approval": None, "error": None, "reason": None, "outcome": None, "stress": None, "inputs": None, "config": {}, "deleted": None}
         for e in events:
             k = e["type"]
             if k in ("submitted", "repriced", "requoted"):
@@ -240,6 +246,8 @@ class Desk:
                 s.update(status="rejected", reason=e["reason"])
             elif k in ("won", "lost"):
                 s.update(status=k, outcome=e)
+            elif k in ("deleted", "restored"):
+                s["deleted"] = e if k == "deleted" else None
         if s["status"] == "approved" and now() >= datetime.fromisoformat(s["approval"]["valid_until"]):
             s["status"] = "expired"
         return s
@@ -264,7 +272,10 @@ class Desk:
     def find(self, q):
         if q not in self.quotes:
             raise Refused(404, "cotacao inexistente")
-        return self.state(q)
+        s = self.state(q)
+        if s["deleted"]:
+            raise Refused(404, "cotacao excluida pelo admin")
+        return s
 
     # ---- configuracao -------------------------------------------------------------
     @property
@@ -598,8 +609,41 @@ class Desk:
             self.log(q, body["outcome"], user, reason=reason)
         return {}
 
-    def history(self, last=250):
-        """Todas as cotacoes gravadas, uma linha cada, para o trader. Datas passadas nao mudam: ficam na memoria."""
+    # ---- admin: excluir e restaurar -------------------------------------------------
+    def erase(self, body, back=False):
+        """Exclui (ou restaura) cotacoes de qualquer data. So grava um evento: o registro da aprovacao continua no disco.
+        Confere todas antes de mexer na primeira."""
+        user, reason, items = text(body.get("user"), "seu nome", 60, True), text(body.get("reason"), "motivo", 300), body.get("items")
+        if not isinstance(items, list) or not 1 <= len(items) <= 500:
+            raise Refused(400, "escolha de 1 a 500 cotacoes")
+        with self.lock:
+            rows = {(r["date"], r["id"]): r for r in self.records()}
+            picked = []
+            for i in items:
+                k = (i.get("date"), i.get("id")) if isinstance(i, dict) else None
+                if k is None or not all(isinstance(x, str) for x in k) or k not in rows or k in picked:
+                    raise Refused(400, "cotacao inexistente ou repetida na lista")
+                if bool(rows[k]["deleted"]) != back:
+                    raise Refused(409, f"{k[1]} de {k[0]}: " + ("nao esta excluida" if back else "ja foi excluida"))
+                if not back and rows[k]["approved"] and not reason:
+                    raise Refused(400, f"{k[1]} teve FVA aprovado: excluir pede motivo")
+                picked.append(k)
+            for date, q in picked:
+                self.log(q, "restored" if back else "deleted", user, folder=self.dir.parent / f"date={date}", reason=reason)
+        return self.admin_view()
+
+    def admin_view(self):
+        """Todas as cotacoes, com as excluidas. Sem valores de VA nem FVA: excluir nao pede ve-los."""
+        with self.lock:
+            return [{k: r[k] for k in ("date", "id", "status", "sales", "set", "rating", "trades", "notional", "approved", "deleted")} for r in self.records()]
+
+    def history(self):
+        """As cotacoes gravadas, sem as excluidas, uma linha cada, para o trader."""
+        with self.lock:
+            return [{k: v for k, v in r.items() if k not in ("approved", "deleted")} for r in self.records() if not r["deleted"]]
+
+    def records(self, last=250):
+        """Todas as cotacoes das `last` datas mais recentes. Datas passadas ficam na memoria, ate o admin mexer numa delas."""
         with self.lock:
             out = []
             for folder in sorted(self.dir.parent.glob("date=*"), reverse=True)[:last]:
@@ -620,6 +664,7 @@ class Desk:
             x = json.loads((folder / q / f"v{s['version']}.json").read_text(encoding="utf-8"))
         owner = {n["id"]: n["rating"] for n in self.universe["sets"]}
         return {"date": folder.name[5:], "id": q, "status": s["status"], "sales": s["sales"], "set": r["set"],
+                "approved": any(e["type"] == "approved" for e in events), "deleted": s["deleted"] and {k: s["deleted"][k] for k in ("at", "user", "reason")},
                 "rating": x.get("rating") or r["rating"] or owner.get(r["set"]), "versions": s["version"],
                 "trades": [t["product"] for t in x.get("trades", [])], "notional": sum(t["notional"] for t in r["trades"]),
                 "mean": x["fva"]["mean"] if x else None, "va": x.get("incremental"), "bp_value": x.get("bp_value"),
@@ -670,7 +715,7 @@ class Desk:
 
     def listing(self, role):
         with self.lock:
-            rows = [self.brief(q) for q in sorted(self.quotes, reverse=True)]
+            rows = [self.brief(q) for q in sorted(self.quotes, reverse=True) if not self.state(q)["deleted"]]
             for r in rows:  # a lista e pedida a cada 2 s: sem os cronogramas
                 r["trades"] = [{**t, "legs": [{x: v for x, v in l.items() if x != "flows"} for l in t["legs"]]} if "legs" in t else t for t in r["trades"]]
             if role == "trader":
@@ -702,6 +747,10 @@ def handler(desk, keys):
                     if len(rest) != 2 or rest[0] != "blob" or rest[1] not in {f["blob"] for f in desk.blobs.values()}:
                         raise Refused(404, "arquivo inexistente")
                     return self.send(200, desk.queue.fetch(rest[1]), "application/octet-stream")
+                if method == "GET" and role == "admin":
+                    if rest != ["quotes"]:
+                        raise Refused(404, "endereco inexistente")
+                    return self.send(200, desk.admin_view())
                 if method == "GET":
                     if rest == ["universe"]:
                         return self.send(200, desk.universe_view())
@@ -723,6 +772,10 @@ def handler(desk, keys):
                     raise Refused(400, "pedido invalido")
                 if role == "calc":
                     return Handler.calc(self, rest, body)  # o portal empresta so as rotas
+                if role == "admin":
+                    if rest not in (["delete"], ["restore"]):
+                        raise Refused(404, "endereco inexistente")
+                    return self.send(200, desk.erase(body, back=rest == ["restore"]))
                 if role == "sales" and rest == ["quotes"]:
                     return self.send(201, desk.submit(body))
                 if role == "trader" and rest == ["config"]:
@@ -857,15 +910,15 @@ def main():
         desk = open_desk(a)
     except (OSError, RuntimeError) as e:
         raise SystemExit(f"xva_quotes: {e}")
-    keys = {r: secrets.token_urlsafe(16) for r in ("sales", "trader")}
+    keys = {r: secrets.token_urlsafe(16) for r in ("sales", "trader", "admin")}
     calc = calc_key()
     server = xva_http.serve(a.port, handler(desk, {**keys, "calc": calc}))
     crew = start_crew(a, f"http://127.0.0.1:{server.server_port}", calc)
     urls = {r: f"http://127.0.0.1:{server.server_port}/{r}#k={k}" for r, k in keys.items()}  # apos o #, a chave nao vai na requisicao
-    print(f"Sales:  {urls['sales']}\nTrader: {urls['trader']}\nCtrl+C para parar", flush=True)
+    print(f"Sales:  {urls['sales']}\nTrader: {urls['trader']}\nAdmin:  {urls['admin']}\nCtrl+C para parar", flush=True)
     if a.open:
-        for u in urls.values():
-            webbrowser.open(u)
+        for r in ("sales", "trader"):
+            webbrowser.open(urls[r])
     try:
         server.serve_forever()
     except KeyboardInterrupt:

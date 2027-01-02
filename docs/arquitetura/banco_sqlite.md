@@ -46,7 +46,7 @@ Além delas:
 |---|---|
 | `quotes`, `quote_trades` | cotação pedida; trade dela (`pair` só quando a moeda não é o dólar; `tenor` só em SOFR x CDI, `average_days` só nos asiáticos; `reference`, `joint`, `recovery` e `fx_jump` só com extinguisher; `client_fx_jump`, em `quotes`, é o salto do dólar no default do cliente) |
 | `quote_versions`, `quote_percentiles` | cálculo da cotação: VAs incrementais; percentis do FVA |
-| `quote_events` | pedido, ajuste, aprovação, recusa, desfecho com o cliente (`won`, `lost`) |
+| `quote_events` | pedido, ajuste, aprovação, recusa, desfecho com o cliente (`won`, `lost`). Cotação [excluída pelo admin](cotacao_intraday.md#excluir-cotações-perfil-admin) não entra em nenhuma tabela |
 | `loads` | data carregada, com SHA-256 e horário |
 
 E três visões que já aplicam o sinal do DVA:

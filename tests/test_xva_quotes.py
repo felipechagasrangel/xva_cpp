@@ -33,7 +33,7 @@ def check(ok, what):
 exe = sys.argv[1]
 Path(sys.argv[2]).mkdir(parents=True, exist_ok=True)
 store = tempfile.mkdtemp(dir=sys.argv[2])  # pasta nova a cada rodada
-KEYS = {"sales": "chave-s", "trader": "chave-t"}
+KEYS = {"sales": "chave-s", "trader": "chave-t", "admin": "chave-a"}
 desk = xq.Desk(exe, store, 3, 400, None)
 server = ThreadingHTTPServer(("127.0.0.1", 0), xq.handler(desk, KEYS))
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -415,6 +415,39 @@ a = row[desk.dir.name[5:], w]
 check(code == 200 and len(h) == len(desk.quotes) + 1 and a["fva"] == a["mean"] == m and a["bp_value"] > 0 and row["2020-01-02", w] == {**a, "date": "2020-01-02"}
       and [row[desk.dir.name[5:], ids[0]][k] for k in ("status", "reason")] == ["lost", "preco"], "historico: todas as datas, com media, FVA aprovado e desfecho")
 check([call("sales", "history")[0], call("trader", "history", key=KEYS["sales"])[0]] == [404, 403], "o historico e so do trader")
+
+# ---- admin: excluir e restaurar
+today, old = desk.dir.name[5:], {"date": "2020-01-02", "id": w}
+code, rows = call("admin", "quotes")
+check(code == 200 and len(rows) == len(h) and not any(r["deleted"] for r in rows) and not {"fva", "mean", "va"} & set(rows[0]), "admin ve todas as cotacoes, sem nenhum valor de FVA")
+check([call("admin", "quotes", key=KEYS[k])[0] for k in ("sales", "trader")] == [403] * 2 and [call(r, "delete", {"user": "x", "items": [old]})[0] for r in ("sales", "trader")] == [404] * 2
+      and [call("admin", p)[0] for p in ("universe", "history", "config", f"quotes/{w}")] == [404] * 4, "so o admin exclui, e ele so tem a lista")
+DEL = {"user": "Admin 1", "reason": "duplicada", "items": [{"date": today, "id": w}, old]}
+events = {k: (desk.dir.parent / f"date={k}" / w / "events.jsonl") for k in (today, "2020-01-02")}
+was = {k: p.read_bytes() for k, p in events.items()}
+bad = [{**DEL, "user": " "}, {**DEL, "reason": ""}, {**DEL, "items": []}, {**DEL, "items": [old, old]}, {**DEL, "items": [old, {"date": "../quotes", "id": w}]},
+       {**DEL, "items": [old, {"date": today, "id": "Q9999"}]}, {**DEL, "items": [old, "Q0001"]}, {**DEL, "items": [{"date": [], "id": w}]}]
+codes = [call("admin", "delete", b)[0] for b in bad]
+check(codes == [400] * 8 and all(p.read_bytes() == was[k] for k, p in events.items()), "sem nome, sem motivo numa aprovada, ou com uma cotacao errada na lista: nada e excluido")
+shown = len(call("sales", "quotes")[1])
+code, rows = call("admin", "delete", DEL)
+gone = {(r["date"], r["id"]) for r in rows if r["deleted"]}
+check(code == 200 and gone == {(today, w), ("2020-01-02", w)} and call("admin", "delete", DEL)[0] == 409, "excluidas as duas, a de hoje e a de outra data; excluir de novo e recusado")
+check([call(r, f"quotes/{w}")[0] for r in ("sales", "trader")] == [404] * 2 and len(call("sales", "quotes")[1]) == shown - 1 and w not in {r["id"] for r in call("trader", "quotes")[1]}
+      and not gone & {(r["date"], r["id"]) for r in call("trader", "history")[1]}, "a excluida some do Sales, do trader e do historico")
+check(call("trader", f"quotes/{w}/reprice", {"user": "T"})[0] == 404 and call("sales", f"quotes/{w}/requote", {"user": "V"})[0] == 404, "ninguem mexe numa excluida")
+check(all(p.read_bytes().startswith(was[k]) and json.loads(p.read_text(encoding="utf-8").splitlines()[-1])["reason"] == "duplicada" for k, p in events.items()) and (desk.dir / w / "v1.json").is_file(), "os arquivos ficam, com quem excluiu e o motivo")
+new = call("sales", "quotes", {**one, "trades": [TRADE]})[1]["id"]
+check(new > w, "o numero de uma excluida nao volta a ser usado")
+code, rows = call("admin", "delete", {"user": "Admin 1", "items": [{"date": today, "id": new}]})
+for _ in range(400):
+    if desk.state(new)["status"] != "pricing":
+        break
+    time.sleep(0.05)
+check(code == 200 and desk.state(new)["status"] == "pending" and new not in {r["id"] for r in call("sales", "quotes")[1]}, "sem aprovacao, o motivo e opcional; excluida no meio do calculo, continua fora das telas")
+code, rows = call("admin", "restore", {"user": "Admin 1", "items": DEL["items"]})
+check(code == 200 and {r["id"] for r in rows if r["deleted"]} == {new} and call("trader", "history")[1] == h and call("sales", f"quotes/{w}")[1]["status"] == "won"
+      and call("admin", "restore", {"user": "Admin 1", "items": DEL["items"]})[0] == 409, "restauradas, voltam como estavam, e o historico e o mesmo de antes")
 server.shutdown()
 print(f"\n{failures} FALHA(S)" if failures else "\nTUDO OK")
 sys.exit(failures != 0)

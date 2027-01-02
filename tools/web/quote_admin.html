@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Excluir cotações</title>
+<style>/*CSS*/</style>
+</head>
+<body data-role="admin">
+<header><h1>Excluir cotações</h1><p class="sub" id="subtitle">Admin</p></header>
+<main style="padding-top:16px"><div id="problem"></div><div id="main"></div></main>
+<div id="tip" role="status"></div>
+<script>
+"use strict";
+/*LIB*/
+/*QUOTE*/
+const state={bin:false,date:"*",status:"*",text:""},picked=new Set(),keyOf=q=>q.date+"/"+q.id;
+let H=[],busy=false;
+const who=user(),why=el("input",{size:"34",maxlength:"300",placeholder:"obrigatório se o FVA foi aprovado"});
+const say=(t,bad)=>$("problem").replaceChildren(...(t?[el("p",{class:bad?"msg":"sub",role:bad?"alert":"status",style:"margin-bottom:10px"},t)]:[]));
+const when=t=>new Date(t).toLocaleString("pt-BR",{dateStyle:"short",timeStyle:"short"}),clientOf=q=>q.set||"Cliente novo "+(q.rating||""),tradesOf=q=>q.trades.length>1?q.trades.length+" trades":q.trades[0]||"–";
+const count=n=>n+(n===1?" cotação":" cotações");
+const select=(label,key,opts)=>el("label",{},label,options(el("select",{onchange:e=>{state[key]=e.target.value;picked.clear();draw();}}),opts,state[key]));
+const search=el("input",{type:"search",placeholder:"número, cliente ou Sales",oninput:e=>{state.text=e.target.value.toLowerCase();picked.clear();rows();}});
+const box=el("div"),go=el("button",{type:"button",class:"btn main",onclick:send});
+const visible=()=>H.filter(q=>!!q.deleted===state.bin&&(state.date==="*"||q.date===state.date)&&(state.status==="*"||q.status===state.status)&&(!state.text||[q.id,clientOf(q),q.sales].join(" ").toLowerCase().includes(state.text)));
+const label=()=>{go.textContent=(state.bin?"Restaurar ":"Excluir ")+(picked.size?count(picked.size):"as marcadas");go.disabled=busy||!picked.size;};
+function rows(){
+  const A=visible(),V=A.slice(0,200),all=el("input",{type:"checkbox","aria-label":"Marcar todas as da lista",onchange:e=>{for(const q of V)picked[e.target.checked?"add":"delete"](keyOf(q));rows();}});all.checked=V.length>0&&V.every(q=>picked.has(keyOf(q)));
+  const mark=q=>{const b=el("input",{type:"checkbox","aria-label":`Marcar ${q.id} de ${br(q.date)}`,onchange:e=>{picked[e.target.checked?"add":"delete"](keyOf(q));all.checked=V.every(x=>picked.has(keyOf(x)));label();}});b.checked=picked.has(keyOf(q));return el("label",{class:"pick"},b,q.id);};
+  box.replaceChildren(A.length>200?el("p",{class:"sub"},`As 200 mais recentes de ${A.length}. Use os filtros para achar as outras.`):"",
+    A.length?table([el("label",{class:"pick"},all,"Cotação"),"Data","Cliente","Trades","Notional","Sales","Situação",...(state.bin?["Excluída por","Quando","Motivo"]:[])],V.map(q=>[mark(q),br(q.date),clientOf(q),tradesOf(q),compact(q.notional),q.sales,pill(q.status),...(state.bin?[q.deleted.user,when(q.deleted.at),q.deleted.reason||"–"]:[])])):el("p",{class:"sub"},state.bin?"A lixeira está vazia.":"Nenhuma cotação com estes filtros."));
+  label();
+}
+function draw(){
+  const bin=H.filter(q=>q.deleted).length,tab=(b,t)=>el("button",{type:"button",class:"btn"+(state.bin===b?" main":""),"aria-pressed":String(state.bin===b),onclick:()=>{state.bin=b;state.date=state.status="*";picked.clear();say();draw();}},t);
+  $("subtitle").textContent=`Admin · ${count(H.length-bin)} nas telas, ${bin} na lixeira`;
+  const here=H.filter(q=>!!q.deleted===state.bin);
+  $("main").replaceChildren(el("div",{class:"form",style:"margin-bottom:14px"},tab(false,"Cotações"),tab(true,`Lixeira (${bin})`)),
+    filterBar(select("Data","date",[["*","Todas"],...[...new Set(here.map(q=>q.date))].map(d=>[d,br(d)])]),select("Situação","status",[["*","Todas"],...[...new Set(here.map(q=>q.status))].map(s=>[s,ST[s]])])),
+    el("div",{class:"form",style:"margin-bottom:14px"},field("Buscar",search)),
+    el("section",{class:"card"},box,el("div",{class:"form",style:"margin-top:14px"},field("Seu nome",who),state.bin?null:field("Motivo",why),go),
+      el("p",{class:"note"},state.bin?"Restaurada, a cotação volta às telas na situação em que estava.":"A cotação sai das telas do Sales e do trader e do histórico. Os arquivos continuam no disco, com quem excluiu e o motivo, e ela pode ser restaurada pela Lixeira.")));
+  rows();
+}
+async function send(){
+  if(busy)return;busy=true;label();const n=picked.size,back=state.bin,items=[...picked].map(k=>{const[date,id]=k.split("/");return{date,id};});
+  try{H=await api(back?"restore":"delete",{user:who.value,reason:back?"":why.value,items});picked.clear();why.value="";busy=false;draw();say(back?`${count(n)} de volta às telas.`:`${count(n)} na lixeira.`);}
+  catch(e){say(e.message,true);}finally{busy=false;label();}
+}
+(async()=>{try{H=await api("quotes");draw();}catch(e){say(e.message+". Use o endereço completo impresso pelo servidor.",true);}})();
+</script>
+</body>
+</html>

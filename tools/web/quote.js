@@ -84,7 +84,7 @@ const sidebar=()=>el("div",{class:"list"},...(list.length?list.map(q=>el("button
 const narrow=()=>screenW()<=900;
 async function open_(id){current=id;quote=null;shown="";await refresh();if(narrow()&&quote)$("detail").scrollIntoView({block:"start"});}
 async function refresh(){
-  try{list=await api("quotes");if(ROLE==="trader"&&!current)current=(list.find(q=>q.status==="pending")||list[0]||{}).id||null;quote=current?await api("quotes/"+current):null;problem=null;}
+  try{const was=list,has=l=>l.some(q=>q.id===current);list=await api("quotes");if(current&&has(was)&&!has(list)){refused=`A cotação ${current} foi excluída pelo admin.`;current=null;}if(ROLE==="trader"&&!current)current=(list.find(q=>q.status==="pending")||list[0]||{}).id||null;quote=current?await api("quotes/"+current):null;problem=null;}
   catch(e){problem=e instanceof TypeError?"Sem conexão com o servidor.":e.message;}
   $("side").replaceChildren(sidebar());alerts();
   // só redesenha quando a cotação muda: não apaga o que o usuário está digitando

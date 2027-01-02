@@ -464,6 +464,8 @@ def load_quotes(con, root):
             ev = [json.loads(line) for line in x[:x.rfind(b"\n") + 1].decode("utf-8").splitlines()]
             if not ev:
                 continue
+            if next((e["type"] == "deleted" for e in reversed(ev) if e["type"] in ("deleted", "restored")), False):
+                continue  # excluida pelo admin: os arquivos ficam, o banco nao a mostra
             r = ev[0]["request"]
             rows += insert(con, "quotes", [(d, q, r["set"], r["rating"], r["csa"] if isinstance(r["csa"], str) else json.dumps(r["csa"]), ev[0]["user"], r["note"], ev[0]["at"], r.get("client_fx_jump"))])
             rows += insert(con, "quote_trades", [(d, q, i, t["product"] if "legs" not in t else "swap " + " x ".join(l["kind"] for l in sorted(t["legs"], key=lambda l: -l["side"])), t["side"], t["notional"], t["maturity_days"], t["level"], t.get("tenor"), t.get("average_days"),

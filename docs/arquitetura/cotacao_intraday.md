@@ -232,6 +232,16 @@ A tela **Histórico** (`/history`, só com a chave do trader) lê as cotações 
 
 Comparar margem e taxa de fechamento por cliente mostra onde a margem está custando negócios. Com poucas cotações por grupo, a taxa é só ruído.
 
+## Excluir cotações (perfil admin)
+
+A tela `/admin` tem chave própria: as chaves do Sales e do trader não excluem nada. Nela se marcam as cotações, de qualquer data, e se informa quem está excluindo e o motivo, que é obrigatório quando a cotação teve FVA aprovado.
+
+**Excluir esconde, não apaga.** A cotação sai das telas do Sales e do trader, do histórico e das médias dele, e do SQLite na carga seguinte. No disco, é só mais uma linha em `events.jsonl` (`deleted`, com hora, nome e motivo), porque esse arquivo é a prova de quem aprovou qual FVA. A **Lixeira** da mesma tela restaura (`restored`), e a cotação volta na situação em que estava. O número de uma excluída não é reaproveitado.
+
+Se uma cotação da lista não existe ou já foi excluída, nenhuma é excluída. A tela do admin não mostra VAs nem FVA.
+
+No portal, quem entra pela página inicial vê todas as telas, inclusive esta. Para separar os perfis de verdade, falta o login corporativo.
+
 ## Onde o sigilo é garantido
 
 No **servidor**, não na tela. No portal, a carteira e o explain também mostram FVA, então só abrem com a sessão de quem entrou pela página inicial; o link do Sales não a tem. Na cotação: a resposta ao Sales não contém o FVA, os percentis, os cenários nem os deltas antes da aprovação. Depois dela, só o valor aprovado e o total; a média do modelo e os ajustes continuam com o trader. O Sales é avisado de que houve ajuste, sem saber qual.

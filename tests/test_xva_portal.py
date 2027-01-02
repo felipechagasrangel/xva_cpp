@@ -37,7 +37,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     xva_db.load(tmp / "store", tmp / "xva.db")
 (tmp / "xva_report.html").write_text("<body><header></header>relatorio</body>", encoding="utf-8")
 (tmp / "segredo.html").write_text("segredo", encoding="utf-8")
-KEYS = {"portal": "chave-p", "sales": "chave-s", "trader": "chave-t", "calc": "chave-c"}
+KEYS = {"portal": "chave-p", "sales": "chave-s", "trader": "chave-t", "admin": "chave-a", "calc": "chave-c"}
 desk = xva_quotes.Desk(sys.argv[2], tmp / "store", 3, 400, None)
 
 
@@ -62,21 +62,21 @@ check(status == 200 and "HttpOnly" in cookie and "SameSite=Strict" in cookie, "a
 check([call(server, "/session", {"X-Key": k}, method="POST")[0] for k in ("chave-s", "chave-t", "")] == [403] * 3, "nenhuma outra chave abre")
 IN = {"Cookie": "outro=1; " + cookie.split(";")[0]}
 
-PAGES = ["/", "/carteira.html", "/explain.html", "/sales", "/trader", "/history", "/config", "/relatorio/xva_report"]
+PAGES = ["/", "/carteira.html", "/explain.html", "/sales", "/trader", "/history", "/admin", "/config", "/relatorio/xva_report"]
 got = {p: call(server, p, IN) for p in PAGES}
-check(all(s == 200 and t.count('class="site"') == 1 for s, t, _ in got.values()), "as oito telas abrem, todas com o menu")
+check(all(s == 200 and t.count('class="site"') == 1 for s, t, _ in got.values()), "as nove telas abrem, todas com o menu")
 bar = re.search(r'<div class="site">.*?</div>', got["/"][1])[0]
 menu = re.findall(r'<a href="([^"]+)"', bar)
 subs = {n: re.findall(r">([^<]+)</a>", x) for n, x in re.findall(r"<details><summary[^>]*>([^<]+)</summary><span>(.*?)</span></details>", bar)}
-check(subs == {"Carteira": ["Sensibilidades", "Explain"], "Cotação": ["Nova cotação", "Aprovação do FVA", "Histórico de cotações"]} and "/carteira.html#tab=sens" in menu, "submenus de Carteira e de Cotacao")
+check(subs == {"Carteira": ["Sensibilidades", "Explain"], "Cotação": ["Nova cotação", "Aprovação do FVA", "Histórico de cotações", "Excluir cotações"]} and "/carteira.html#tab=sens" in menu, "submenus de Carteira e de Cotacao")
 on = {p: re.findall(r"<summary class=on>([^<]+)", got[p][1]) for p in PAGES}
-check(all(on[p] == ["Carteira"] for p in PAGES[1:3]) and all(on[p] == ["Cotação"] for p in PAGES[3:6]) and not on["/"] + on["/config"], "o grupo da tela atual fica marcado")
+check(all(on[p] == ["Carteira"] for p in PAGES[1:3]) and all(on[p] == ["Cotação"] for p in PAGES[3:7]) and not on["/"] + on["/config"], "o grupo da tela atual fica marcado")
 check(all(t.count('<script id="theme">') == 1 and "[data-theme=dark]" in t for _, t, _ in got.values()) and '<script id="theme">' in call(server, "/sales")[1], "botao de tema em todas as telas, tambem na do Sales e no relatorio antigo")
 colors = (Path(xva_portal.WEB) / "theme.css").read_text(encoding="utf-8")
 dark = [re.sub(r"\s", "", x) for x in re.findall(r":root(?::not\(\[data-theme=light\]\)|\[data-theme=dark\])\{(.*?)\}", colors, re.S)]
 check(len(dark) == 2 and dark[0] == dark[1], "escuro pelo sistema e pelo botao: as mesmas cores")
-check([m.split("#")[0] for m in menu] == PAGES[:7] and all(call(server, m.split("#")[0], IN)[0] == 200 for m in menu), "todo link do menu leva a uma tela")
-check(all(f'aria-current=page>' in got[p][1] and re.search(r'href="([^"#]+)[^"]*" aria-current=page', got[p][1])[1] == p for p in PAGES[:7]), "o menu marca a tela atual")
+check([m.split("#")[0] for m in menu] == PAGES[:8] and all(call(server, m.split("#")[0], IN)[0] == 200 for m in menu), "todo link do menu leva a uma tela")
+check(all(f'aria-current=page>' in got[p][1] and re.search(r'href="([^"#]+)[^"]*" aria-current=page', got[p][1])[1] == p for p in PAGES[:8]), "o menu marca a tela atual")
 
 outside = {p: call(server, p) for p in PAGES}
 leak = [p for p, (_, t, _) in outside.items() if 'class="site"' in t or any(k in t for k in KEYS.values())]

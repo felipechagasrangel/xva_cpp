@@ -229,7 +229,7 @@ check(err is None and len(ask("SELECT DISTINCT date FROM runs")) == 5, "data que
 desk = xq.Desk(sys.argv[2], store, 3, 200, None)
 q = desk.submit({"user": "Vendas 1", "set": desk.universe["sets"][0]["id"],
                  "trades": [{"product": "pre_cdi", "side": 1, "notional": 3e7, "maturity_days": 504, "level": None}]})["id"]
-while desk.state(q)["status"] == "pricing":
+while desk.state(q)["stress"] not in ("done", "error"):  # o evento dos cenarios chega depois do preco
     time.sleep(0.02)
 desk.approve(q, {"user": "Trader 1", "version": 1, "basis": "p75", "valid_minutes": 15})
 with open(desk.dir / q / "events.jsonl", "a", encoding="utf-8") as f:
@@ -241,6 +241,15 @@ check(err is None and ask("SELECT quote, trader, basis, approved_fva, model_mean
       "cotacao aprovada no banco, ignorando a linha ainda em gravacao")
 check(ask("SELECT count(*) FROM quote_percentiles")[0][0] == len(r["levels"]) and ask("SELECT cva FROM quote_versions")[0][0] == desk.result(q, 1)["incremental"][0],
       "percentis e VAs incrementais da versao")
+log = desk.dir / q / "events.jsonl"
+log.write_bytes(log.read_bytes()[:log.read_bytes().rfind(b"\n") + 1])
+item, tables = {"user": "Admin 1", "reason": "teste", "items": [{"date": desk.universe["date"], "id": q}]}, ("quotes", "quote_trades", "quote_versions", "quote_percentiles", "quote_events")
+full = [ask(f"SELECT count(*) FROM {t}")[0][0] for t in tables]
+desk.erase(item)
+gone = load()[0], [ask(f"SELECT count(*) FROM {t}")[0][0] for t in tables]
+desk.erase(item, back=True)
+back = load()[0], [ask(f"SELECT count(*) FROM {t}")[0][0] for t in tables]
+check(min(full) > 0 and gone == (None, [0] * 5) and back == (None, [*full[:4], full[4] + 2]), "cotacao excluida sai do banco na carga seguinte, e volta se restaurada")
 
 # ---- telas ao vivo
 server = ThreadingHTTPServer(("127.0.0.1", 0), xd.handler(path))
