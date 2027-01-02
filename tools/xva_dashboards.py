@@ -42,8 +42,8 @@ def group(tenor):
 
 
 def aggregate(sens, vols):
-    """{netting set: {tipo|fator|grupo: [cva, dva, fva, colva]}}. Vega dos fatores PCA: +1% relativo."""
-    out = defaultdict(lambda: defaultdict(lambda: [0.0] * 4))
+    """{netting set: {tipo|fator|grupo: [cva, dva, fva, colva, mva]}}. Vega dos fatores PCA: +1% relativo."""
+    out = defaultdict(lambda: defaultdict(lambda: [0.0] * len(VA)))
     for (s, kind, f, b), (tenor, v) in sens.items():
         k, g = 1.0, b
         if kind in ("curve", "future"):
@@ -55,7 +55,7 @@ def aggregate(sens, vols):
         elif kind in ("col_rec", "col_post"):
             kind = "col_spread"
         t = out[s][f"{kind}|{'cp' if kind == 'credit' else f}|{g}"]
-        for i in range(4):
+        for i in range(len(VA)):
             t[i] += k * v[i]
     return {s: {k: [sig(x) for x in v] for k, v in m.items()} for s, m in out.items()}
 
@@ -103,7 +103,7 @@ def load_betas(path):
 
 
 def index_history(st, b, betas):
-    """{data: {netting set: {coluna de beta: [cva, dva, fva, colva]}}}: queda de 1%, com os betas de hoje. None onde falta beta."""
+    """{data: {netting set: {coluna de beta: [cva, dva, fva, colva, mva]}}}: queda de 1%, com os betas de hoje. None onde falta beta."""
     out = {}
     for d in st.dates:
         if b in st.parts[d]:
@@ -165,12 +165,14 @@ def explain_day(st, d, b, prev, now, ex, own):
     for r in own:
         cred[r["netting_set"], r["effect"]][0] += r["move"]
         cred[r["netting_set"], r["effect"]][1] += 1
-    pick = lambda q, k: [sig(q[m][k], 8) for m in VA]
-    return {"prev": {s: [sig(v[m], 9) for m in VA] for s, v in prev.items()},
-            "now": {s: [sig(v[m], 9) for m in VA] for s, v in now.items()},
+    pick = lambda q, k: [sig(q[m][k], 8) if m in q else None for m in VA]  # sem linha: rodada anterior ao MVA
+    files = st.read("explain_files", d, b)
+    first = {(r["netting_set"], r["measure"]): r["standard_prev"] for r in files}  # D-1 gravado antes do MVA: vale o que o explain de D refez
+    return {"prev": {s: [sig(v.get(m, first.get((s, m))), 9) for m in VA] for s, v in prev.items()},
+            "now": {s: [sig(v.get(m), 9) for m in VA] for s, v in now.items()},
             "rows": [[s, e, f, pick(q, "actual")] + ([pick(q, "predicted"), pick(q, "convexity")] if q["cva"]["predicted"] is not None else [])
                      for (s, _, e, f), q in steps.items()],
-            "files": [[r["netting_set"], r["measure"], *(None if r[c] is None else sig(r[c], 9) for c in FILES)] for r in st.read("explain_files", d, b)],
+            "files": [[r["netting_set"], r["measure"], *(None if r[c] is None else sig(r[c], 9) for c in FILES)] for r in files],
             "events": [[r["netting_set"], r["type"], r["detail"]] for r in st.read("events", d, b)],
             "credit": [[s, e, sig(x / n, 4)] for (s, e), (x, n) in cred.items()]}
 

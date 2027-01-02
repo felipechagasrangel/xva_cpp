@@ -48,7 +48,7 @@ Nenhuma das duas é verdade. Os XVAs são as correções:
 | **FCA** (funding cost) | captar o caixa que a operação consome custa CDI + s_b | custo |
 | **FBA** (funding benefit) | aplicar o caixa que a operação gera rende CDI + s_l | benefício |
 | FVA = FCA − FBA | | |
-| KVA, MVA, ColVA | capital, margem inicial, remuneração do colateral | ColVA: em `generic_mc.hpp` ([adjoint_hibrido.md §6](adjoint_hibrido.md)); KVA: [kva.md](kva.md); MVA: fora do escopo |
+| KVA, MVA, ColVA | capital, margem inicial, remuneração do colateral | ColVA: em `generic_mc.hpp` ([adjoint_hibrido.md §6](adjoint_hibrido.md)); KVA: [kva.md](kva.md); MVA: [mva.md](mva.md) |
 
 ```
 valor ajustado = V(0) − CVA + DVA − FCA + FBA
@@ -530,7 +530,7 @@ O código calcula os quatro; a política escolhe quais somar. `XvaResult::total(
 ### 6.6 O que não está modelado no funding
 
 - **Remuneração do colateral diferente do CDI** (ColVA): colateral em USD, ou em títulos com *haircut*.
-- **Margem inicial** (MVA): o custo de captar a margem inicial bilateral (UMR) ou a da câmara.
+- **Margem inicial** (MVA, em [mva.md](mva.md)): o custo de captar a margem inicial bilateral (UMR) ou a da câmara.
 - **Funding na medida real.** O FVA é um preço, então usa a medida neutra ao risco, como o CVA.
 
 ---
@@ -773,7 +773,7 @@ const PortfolioXvaResult r = compute_portfolio_xva(pf, pp, in);    // barato: re
 4. **Sem fluxos no MPOR.** Os trades liquidam com o colateral (§3.4).
 5. **Só swaps com troca final.** Trades com fluxos intermediários (NDF com fixings, swaps com pagamentos periódicos) exigem que `mtm` exclua os fluxos já pagos, e que o grid tenha as datas de pagamento.
 6. **Colateral só em BRL a CDI.** Não há ColVA nem *haircut*.
-7. **Sem margem inicial** (MVA, e a redução de exposição que ela traz).
+7. **Margem inicial só no MVA,** e com o perfil informado ([mva.md](mva.md)). A redução de exposição que a IM recebida traz não está aqui.
 8. **Hull-White 1F nas curvas** (limitação do capítulo 5): a vol do DI por prazo não é reproduzida, e isso afeta a exposição de trades longos.
 9. **FVA do portfólio pondera só por `Q_B`** (§9.5): ignora que o default de uma contraparte encerra o funding do netting set dela.
 

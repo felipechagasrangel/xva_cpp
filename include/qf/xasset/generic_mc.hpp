@@ -58,11 +58,11 @@
 //             C_fund = C_g com reuso, min(C_g,0) sem reuso
 //             w_F = Q_C Q_B por netting set;  Q_B no líquido do portfólio
 //     ColVA = sum (E[D max(C,0)] s_rec - E[D max(-C,0)] s_post) Q_C Q_B dt
-//     total = CVA - DVA + FCA - FBA + ColVA     (a DEDUZIR de V(0))
+//     total = CVA - DVA + FCA - FBA + ColVA + MVA     (a DEDUZIR de V(0))
 //  Sinal do ColVA: + é custo. Pagamos s_rec sobre o que recebemos; ganhamos s_post sobre o que
 //  entregamos (spreads sobre a taxa do numerário). survival_weighting = false: w = 1 em todos.
 //  Padrões: crédito próprio com hazard 0 (Q_B = 1, DVA = 0), F = V e ColVA = 0.
-//  Fora daqui: MVA (próximo passo opcional: exige a IM futura, por SIMM ou AMC). O KVA está em gmc/capital.hpp, fora do total.
+//  MVA: custo da margem inicial, com o perfil IM(t) informado por fora (gmc/initial_margin.hpp). Sem perfil, zero. O KVA está em gmc/capital.hpp, fora do total.
 //
 //  Opção: a variância é a do FORWARD (ativo + juros dos dois lados). Na europeia é exata no esquema; sobre a média, em US$ e
 //  no quanto, entra pela tabela RateCov. Forward de ativo com drift

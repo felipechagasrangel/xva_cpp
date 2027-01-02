@@ -89,6 +89,22 @@ public:
     const Snapshot& now() const { return s_; }
     const std::map<std::string, TradeInfo>& info() const { return info_; }
 
+    // Margem inicial INVENTADA nos netting sets com CSA: 4% do notional, caindo a cada ano. A cada dois, um é em dólar
+    void add_initial_margin() {
+        bool dollar = false;
+        for (auto& b : s_.books)
+            for (auto& r : b.sets) {
+                if (!r.set.csa) continue;
+                double N = 0.0;
+                for (const auto& t : r.set.trades) N += info_.at(t.id).notional;
+                InitialMargin m;
+                for (double share : {1.0, 0.75, 0.50, 0.30, 0.15, 0.05})
+                    m.t.push_back(static_cast<double>(m.t.size())), m.amount.push_back(std::round(0.04 * N * share / (dollar ? 5.4 : 1.0) / 1e4) * 1e4), m.remuneration.push_back(0.002);
+                if (dollar) m.pair = "USDBRL";
+                r.set.margin = std::move(m), dollar = !dollar;
+            }
+    }
+
     // O próximo dia útil. `events` = false: só o tempo e o mercado andam.
     const Snapshot& next(bool events = true) {
         const Snapshot prev = s_;
@@ -101,6 +117,7 @@ public:
                 for (const auto& t : r.set.trades)
                     if (auto a = age(t, 1, s_.market, prev.market, &s_.fixings, s_.day)) live.push_back(std::move(*a));
                 r.set.trades = std::move(live);
+                if (r.set.margin) r.set.margin = roll_margin(std::move(*r.set.margin), 1);
             }
             if (events) book_events(b);
             std::erase_if(b.sets, [](const RatedSet& r) { return r.set.trades.empty(); });
@@ -309,6 +326,11 @@ private:
         };
         if (s_.day == 4) down(0);
         if (s_.day == 9) down(1);
+        for (std::size_t b = 0; b < s_.books.size(); ++b)  // a margem inicial é recalculada, e sobe 20%
+            if (s_.day == (b % 2 ? 8 : 3))
+                for (auto& r : s_.books[b].sets)
+                    if (r.set.margin)
+                        for (double& a : r.set.margin->amount) a *= 1.2;
         if (s_.day == 6)
             for (auto& b : s_.books)
                 for (auto& r : b.sets)

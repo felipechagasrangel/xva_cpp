@@ -331,7 +331,7 @@ static int run() {
         const GenericConfig cfg = sample::daily_config(500);
         const SetRun p0 = official_run(a, s, cfg), c0 = official_run(b, c, cfg);
         const SetExplain e = explain_set(a, &s, &p0, b, &c, &c0, market_moves(a, b), cfg);
-        Va4 sum = e.previous;
+        Vas sum = e.previous;
         double other = 0.0, moved = 0.0, left = 0.0;
         for (const auto& r : e.rows) {
             add(sum, r.actual);

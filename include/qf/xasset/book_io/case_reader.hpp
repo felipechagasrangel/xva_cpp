@@ -61,6 +61,57 @@ inline void read_sets(Case& c, std::map<std::string, RatedSet>& sets, std::vecto
             sets.emplace(n.set.id, std::move(n));
         });
 }
+
+// margem_inicial.csv: a margem inicial que NÓS postamos. Cada valor vale da sua data até a data seguinte, e o último até o fim da carteira
+inline void read_margins(Case& c, std::map<std::string, RatedSet>& sets) {
+    Table t;
+    read_table(t, c.folder, "margem_inicial.csv", {"netting_set", "data", "margem_postada", "moeda", "remuneracao_bp"}, {}, false, c.issues);
+    std::map<std::string, std::pair<int, std::set<std::string>>> seen;  // primeira linha e moedas de cada netting set
+    std::set<std::string> broken;  // um erro por netting set: as linhas seguintes dependem da que falhou
+    for (const Row& r : t.rows)
+        c.issues.guard(t.file, r.line, [&] {
+            const std::string &id = r.need("netting_set"), &ccy = r.need("moeda");
+            const auto it = sets.find(id);
+            if (it == sets.end()) throw std::invalid_argument("o netting set " + id + " nao esta em netting_sets.csv");
+            if (!broken.insert(id).second) return;
+            auto& [line, currencies] = seen[id];
+            const bool first = currencies.empty();
+            if (first) line = r.line, it->second.set.margin.emplace();
+            currencies.insert(ccy);
+            if (currencies.size() > 1) throw std::invalid_argument("netting set " + id + " com mais de uma moeda: converta o perfil para uma so");
+            auto& m = *it->second.set.margin;
+            m.pair = ccy == "BRL" ? "" : ccy + "BRL";
+            const long day = business_day(c, t.file, r, "data");
+            if (first && day != c.today) throw std::invalid_argument("a primeira data do netting set " + id + " precisa ser a data da rodada, " + iso(c.today));
+            if (!first && c.years(day) <= m.t.back()) throw std::invalid_argument("data repetida ou fora de ordem no netting set " + id);
+            const double amount = r.number("margem_postada"), bp = r.number("remuneracao_bp");
+            if (!(amount >= 0.0)) throw std::invalid_argument("margem_postada: o que nos postamos, >= 0. A margem recebida do cliente ainda nao entra");
+            if (std::fabs(bp) > 3000.0) throw std::invalid_argument("remuneracao de " + r.text("remuneracao_bp") + " bp: alta demais. E o spread sobre a curva livre de risco, e nao a taxa inteira");
+            if (bp != 0.0 && std::fabs(bp) < 0.2) c.issues.warn(t.file, r.line, "remuneracao de " + r.text("remuneracao_bp") + " bp: a coluna e em bp (0,80% se escreve 80)");
+            m.t.push_back(c.years(day)), m.amount.push_back(amount), m.remuneration.push_back(1e-4 * bp);
+            broken.erase(id);
+        });
+    if (c.issues.errors()) return;
+    for (const auto& [id, q] : seen)
+        c.issues.guard(t.file, q.first, [&, name = id] {
+            const auto& m = *sets.at(name).set.margin;
+            if (!m.pair.empty() && std::none_of(c.data.market.scalars.begin(), c.data.market.scalars.end(), [&](const auto& x) { return x.name == m.pair; }))
+                throw std::invalid_argument("a moeda " + *q.second.begin() + " nao esta no mercado da rodada");
+        });
+}
+// Depois dos trades: o motor aceita o perfil, e ele não passa do fim da carteira
+inline void check_margin(Case& c, const RatedSet& n) {
+    if (!n.set.margin || n.set.trades.empty()) return;
+    c.issues.guard("margem_inicial.csv", 0, [&] {
+        gmc::GenericConfig cfg = c.config;
+        cfg.n_paths = 2, cfg.pfe = false;
+        const auto engine = gmc::set_engine(c.data, c.data.market, n.rating, n.set, cfg);
+        const double end = engine.nodes().back() / double(gmc::kDaysPerYear);
+        const auto& m = *n.set.margin;
+        for (std::size_t k = 0; k < m.t.size(); ++k)
+            if (m.amount[k] > 0.0 && m.t[k] >= end) throw std::invalid_argument("netting set " + n.set.id + ": margem postada a partir de " + iso(c.calendar.add(c.today, static_cast<int>(std::lround(m.t[k] * gmc::kDaysPerYear)))) + ", depois do ultimo vencimento da carteira");
+    });
+}
 }  // namespace detail
 
 // MtM de hoje de um trade sozinho, em reais. Não simula: com 2 cenários, só a primeira data é lida
@@ -82,13 +133,14 @@ inline void load_case(Case& c, const std::string& folder, std::vector<TradeValue
     if (!std::filesystem::is_directory(folder)) return c.issues.error(folder, 0, "a pasta nao existe");
     static const std::set<std::string> known{"rodada.csv", "feriados.csv", "curvas.csv", "ativos.csv", "vols_curvas.csv", "vols_ativos.csv", "correlacoes.csv", "vols_curvas_pfe.csv",
         "vols_ativos_pfe.csv", "correlacoes_pfe.csv", "moedas.csv", "commodities.csv", "cds.csv", "smile.csv", "fixings.csv", "credito.csv", "funding.csv", "netting_sets.csv", "trades.csv",
-        "pernas.csv", "fluxos.csv", "medias.csv", "extinguishers.csv", "referencia.csv", "referencia_perfis.csv"};
+        "pernas.csv", "fluxos.csv", "medias.csv", "extinguishers.csv", "margem_inicial.csv", "referencia.csv", "referencia_perfis.csv"};
     for (const auto& f : std::filesystem::directory_iterator(folder))
         if (f.path().extension() == ".csv" && !known.count(f.path().filename().string())) c.issues.warn(f.path().filename().string(), 0, "arquivo que o formato nao conhece: foi ignorado");
     if (!read_market_side(c)) return c.issues.warn("trades.csv", 0, "nao foi lido: conserte primeiro os erros da rodada e do mercado");
     std::map<std::string, gmc::RatedSet> sets;
     std::vector<std::pair<std::string, std::string>> order;
     detail::read_sets(c, sets, order);
+    detail::read_margins(c, sets);
     read_trades(c, sets);
     for (const auto& [book, id] : order) {
         const auto& n = sets.at(id);
@@ -96,6 +148,7 @@ inline void load_case(Case& c, const std::string& folder, std::vector<TradeValue
             c.issues.warn("netting_sets.csv", 0, "netting set " + id + " sem trades vivos: fica de fora");
             continue;
         }
+        if (!c.issues.errors()) detail::check_margin(c, n);
         auto& books = c.data.books;
         auto b = std::find_if(books.begin(), books.end(), [&, name = book](const auto& q) { return q.id == name; });
         if (b == books.end()) books.push_back({book, {}}), b = books.end() - 1;

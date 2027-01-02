@@ -20,6 +20,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 | [credito_csa_xva.md](conceitos/credito_csa_xva.md) (06) | Crédito, netting set, CSA, CVA, DVA, FCA/FBA e portfólio |
 | [theta_no_explain.md](conceitos/theta_no_explain.md) | O que é passagem do tempo no explain, por que a curva rola, e um dia refeito à mão |
 | [kva.md](conceitos/kva.md) | KVA: da exposição ao capital de contraparte e de CVA, com exemplo à mão |
+| [mva.md](conceitos/mva.md) | MVA: margem inicial e margem de variação, a conta à mão, e como o perfil é lido |
 | [salto_cambio_default.md](conceitos/salto_cambio_default.md) | wrong-way risk com o dólar: salto do câmbio no default, com e sem CSA, no extinguisher, e quanto se perde se o cliente quebrar hoje |
 | [fva_por_ftp.md](arquitetura/fva_por_ftp.md) | FVA para várias curvas de FTP sem nova simulação: o que gravar por netting set e quando a matriz de preços é necessária |
 
@@ -241,7 +242,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
   - **MTA** (*minimum transfer amount*): transferência mínima.
   - **IA** (*independent amount*): colateral fixo, além do variável.
   - **Rounding**: arredondamento das transferências.
-- **VM / IM** (*variation / initial margin*): margem de variação (a que o CSA calcula aqui) e margem inicial (não modelada).
+- **VM / IM** (*variation / initial margin*): margem de variação (a que o CSA calcula aqui) e margem inicial (a do MVA, com o perfil informado por fora).
 - **MPOR** (*margin period of risk*): o tempo entre a última chamada de margem honrada e o fechamento das posições após o default. 10 dias úteis no bilateral.
 - **Reuso** (*rehypothecation*): poder usar o colateral recebido, por exemplo para financiar o hedge.
 - **Grupo de colateral**: os trades cobertos pelo mesmo CSA dentro de um netting set (código: `CollateralGroup`).
@@ -277,7 +278,7 @@ Os números entre parênteses são os dos capítulos citados nas trilhas e no gl
 - **Musiela**: o HJM escrito por tenor (t + τ) em vez de vencimento; numa grade uniforme com passo = espaçamento, o passo é um deslocamento do vetor.
 - **Markoviano**: o futuro depende só de um estado pequeno (os 3 números do HW 3F), não da curva inteira nem do caminho.
 - **AMC** (*American Monte Carlo*, regressão de Longstaff-Schwartz): estima o valor futuro de um trade por regressão entre caminhos, sem Monte Carlo aninhado (09 §9).
-- **MVA** (*margin valuation adjustment*): custo de financiar a margem inicial (09 §10). **SIMM**: o modelo padrão de IM bilateral, baseado em sensibilidades.
+- **MVA** (*margin valuation adjustment*): custo de financiar a margem inicial ([mva.md](conceitos/mva.md); a margem por cenário está em 09 §10). **SIMM**: o modelo padrão de IM bilateral, baseado em sensibilidades.
 - **CR01 / FTP01**: variação do XVA por 1 bp no spread de crédito / na curva de funding (FTP = preço de transferência de funding).
 - **PCA**: decomposição da covariância das variações da curva em fatores (nível, inclinação, curvatura).
 

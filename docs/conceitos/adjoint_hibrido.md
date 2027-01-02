@@ -282,7 +282,7 @@ O aviso da seção 5 vale aqui, e com mais força. Vega de CVA para a escala da 
 | **FVA** (FCA − FBA) | **Sim** | **Sim** | `FundingCollateral::FromCsa`, com ou sem reuso; o padrão é `None` (`F = V`) |
 | **ColVA** (remuneração do colateral) | **Sim** (`col_spread_rec`, `col_spread_post`) | Não | **Sim** (função de `C`) |
 | **PFE** (medida de limite, não é preço) | **Sim** | **Sim** | **Sim** (`max(V − C, 0)`) |
-| **MVA** (custo de financiar IM segregada) | Não: próximo passo opcional | Não | — |
+| **MVA** (custo de financiar IM segregada) | **Sim**, com o perfil da IM informado ([mva.md](mva.md)) | Não | **Não** (a IM é outra conta) |
 | **KVA** (custo de capital regulatório) | Sim, sem gregas ([kva.md](kva.md)) | Não | reintegra os perfis |
 
 **Pesos** (`survival_weighting = true`): CVA leva `Q_B`; DVA, `Q_C`; FVA por netting set e ColVA, `Q_C · Q_B`; FVA no líquido do portfólio, só `Q_B`. Com `false`, todos valem 1. O padrão do crédito próprio é hazard zero, ou seja, `Q_B = 1` e DVA = 0.
@@ -291,12 +291,12 @@ O aviso da seção 5 vale aqui, e com mais força. Vega de CVA para a escala da 
 
 ```
 ColVA = Σ_i ( E[D·max(C,0)]·s_rec − E[D·max(−C,0)]·s_post ) · Q_C·Q_B · Δt_i
-Total = CVA − DVA + FCA − FBA + ColVA        (a deduzir de V(0))
+Total = CVA − DVA + FCA − FBA + ColVA + MVA  (a deduzir de V(0))
 ```
 
 **Sensibilidades a spreads** (`cr01`, `own_cr01`, `ftp01`, `col_spread01`): saem dos perfis, sem resimular, e devolvem a variação de **cada** medida. Com `survival_weighting`, o crédito de um lado mexe também nas medidas do outro.
 
-**Por que MVA fica para depois:** ele precisa da margem inicial *futura* em cada cenário e data, o que exige sensibilidades dinâmicas (SIMM) ou AMC dentro da simulação.
+**O que falta no MVA:** gerar a margem inicial futura. Por cenário, isso exige sensibilidades dinâmicas (SIMM) ou AMC dentro da simulação. Hoje o perfil vem pronto e é igual em todos os cenários.
 
 ### Qual é a regra correta de CSA para cada VA (na prática de mercado)
 

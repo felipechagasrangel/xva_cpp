@@ -1,6 +1,6 @@
 # Formato da pasta da carteira
 
-Uma carteira é uma **pasta de CSVs**. O programa `calcular_carteira` lê a pasta, confere, e calcula MtM, CVA, DVA, FVA, ColVA, EPE, ENE e PFE. Nada é inventado no caminho: o que falta vira erro.
+Uma carteira é uma **pasta de CSVs**. O programa `calcular_carteira` lê a pasta, confere, e calcula MtM, CVA, DVA, FVA, ColVA, MVA, EPE, ENE e PFE. Nada é inventado no caminho: o que falta vira erro.
 
 Exemplo completo, com números inventados e todos os produtos: [data/carteira_exemplo](../../data/carteira_exemplo). Quem ainda vai transformar dados de outro sistema neste formato começa em [como_preencher_a_entrada.md](como_preencher_a_entrada.md) e segue em [guia_de_adapters.md](guia_de_adapters.md).
 
@@ -17,7 +17,7 @@ Exemplo completo, com números inventados e todos os produtos: [data/carteira_ex
 |---|---|
 | Separador e decimal | vírgula entre colunas, ponto decimal, sem separador de milhar |
 | Data | `AAAA-MM-DD` |
-| Taxa, vol, PD, LGD, correlação | **fração**: 13% = `0.13`. Só o `funding.csv` usa bp, no nome da coluna |
+| Taxa, vol, PD, LGD, correlação | **fração**: 13% = `0.13`. Só `funding.csv` e `margem_inicial.csv` usam bp, no nome da coluna |
 | Desconto | **fator de desconto** (`0.88`), nunca a taxa |
 | Sim ou não | `sim` ou `nao` |
 | Dinheiro | unidades, e não milhares |
@@ -136,6 +136,23 @@ Spread sobre o CDI, em **bp**, de cada trecho. O último trecho fica com `ate_an
 
 "Cliente" é quem entrega: `threshold_cliente` é a exposição que aceitamos antes de o cliente entregar.
 
+### `margem_inicial.csv` (opcional)
+
+Colunas: `netting_set,data,margem_postada,moeda,remuneracao_bp`, todas obrigatórias.
+
+A margem inicial que **nós** postamos, segregada. Não é a margem do CSA, que segue o valor da carteira. Sem o arquivo, ou num netting set que não está nele, o [MVA](../conceitos/mva.md) é zero.
+
+| Coluna | O que é |
+|---|---|
+| `data` | a partir de quando o valor vale. A primeira de cada netting set é a data da rodada, e as outras vêm em ordem |
+| `margem_postada` | quanto estará depositado, na moeda da linha, ≥ 0. Não inclua a margem recebida do cliente |
+| `moeda` | `BRL`, `USD` ou uma moeda de `moedas.csv`. Uma só por netting set |
+| `remuneracao_bp` | o que a margem rende, em bp ao ano **acima da curva livre de risco** da moeda. Não é a taxa inteira: em reais, 100% do CDI é `0` |
+
+**Entre duas datas** vale o valor da primeira. **Depois da última**, o valor continua até o fim da carteira: se a margem acaba antes, termine com uma linha de valor zero. Margem positiva a partir de uma data depois do último vencimento é erro.
+
+O custo usa a curva `captacao` de `funding.csv`.
+
 ## 6. Trades
 
 ### `trades.csv` (obrigatório): uma linha por trade
@@ -231,6 +248,7 @@ Todas as datas de pagamento desde o `inicio`, **inclusive as passadas**, em orde
 | `dva` | benefício do nosso default. Positivo = benefício |
 | `fca`, `fba`, `fva` | custo de captar, ganho de aplicar, e `fva = fca − fba`. Positivo = custo |
 | `colva` | efeito da remuneração do colateral. Positivo = custo |
+| `mva` | custo de financiar a margem inicial que postamos. Positivo = custo. Não é simulado: `erro_padrao` vazio |
 
 `erro_padrao` é o ruído do Monte Carlo. O FVA da carteira é a soma dos FVAs dos netting sets.
 

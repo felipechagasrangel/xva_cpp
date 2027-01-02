@@ -21,7 +21,7 @@ static std::string fmt(const char* f, double a, double b = 0.0) {
     std::snprintf(s, sizeof s, f, a, b);
     return s;
 }
-static double size(const Va4& a) {
+static double size(const Vas& a) {
     double d = 0.0;
     for (double x : a) d = std::max(d, std::fabs(x));
     return d;
@@ -112,19 +112,19 @@ static int run(const std::string& data, const std::string& tmp) {
         const SetRun base = official_run(d0, all, cfg);
         const auto rows = sensitivity_rows(base.engine, base.r);
         auto bump = [&](auto&& change, double unit = 1.0) {
-            Va4 v[2];
+            Vas v[2];
             for (int k = 0; k < 2; ++k) {
                 Snapshot s = d0;
                 change(s.market, k ? -1.0 : 1.0);
-                v[k] = va4(set_engine(s, s.market, all.rating, all.set, [&] { GenericConfig c = cfg; c.pfe = false; return c; }()).run());
+                v[k] = vas(set_engine(s, s.market, all.rating, all.set, [&] { GenericConfig c = cfg; c.pfe = false; return c; }()).run());
             }
-            Va4 d = v[0] - v[1];
+            Vas d = v[0] - v[1];
             for (double& x : d) x *= 0.5 * unit;
             return d;
         };
         double worst = 0.0;
         std::string at;
-        auto compare = [&](const std::string& kind, const std::string& f, const Va4& d) {
+        auto compare = [&](const std::string& kind, const std::string& f, const Vas& d) {
             for (const std::size_t m : {0, 1, 2}) {
                 const double e = std::fabs(sum(rows, kind, f, m) / d[m] - 1.0);
                 if (e > worst) worst = e, at = kind + " " + f + " " + kVaNames[m];
@@ -222,7 +222,7 @@ static int run(const std::string& data, const std::string& tmp) {
                     for (std::size_t n = 0; n < x.books[k].sets.size(); ++n) {
                         const auto spot = explain_one(p, x, p.books[k].sets[n], x.books[k].sets[n], cfg), off = explain_one(q, y, q.books[k].sets[n], y.books[k].sets[n], cfg);
                         for (const auto* e : {&spot, &off}) {
-                            Va4 s = e->previous;
+                            Vas s = e->previous;
                             for (const auto& r : e->rows) add(s, r.actual);
                             close = std::max(close, size(s - e->current)), other = std::max(other, size(row(*e, Effect::Other)->actual) / size(e->current));
                             if (e == &spot || y.books[k].sets[n].set.csa) continue;

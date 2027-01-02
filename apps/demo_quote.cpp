@@ -428,7 +428,8 @@ static std::vector<std::string> load_credit(Snapshot& s, const std::string& path
     return guessed;
 }
 
-static void va(json::Writer& w, const char* key, const Va4& v) { w.key(key) = std::vector<double>(v.begin(), v.end()); }
+// Sem o MVA, que seria sempre zero: a margem inicial que o trade novo pediria não está calculada, e a tela diz isso
+static void va(json::Writer& w, const char* key, const Vas& v) { w.key(key) = std::vector<double>(v.begin(), v.end() - 1); }
 
 static const char* margin_name(int days) { return days == 1 ? "daily" : days == 5 ? "weekly" : days == 10 ? "biweekly" : days == kDaysPerBucket ? "monthly" : nullptr; }
 
@@ -853,7 +854,7 @@ static int run(int argc, char** argv) {
                     if (rows[k][11] == pair) T = std::max(T, trades[k].maturity);
                 if (T == 0.0) continue;
                 const auto& x = fx_pair(s.market, pair);
-                Va4 drift{};
+                Vas drift{};
                 for (const auto* side : {&q.sens_after, &q.sens_before})
                     for (const auto& r : *side)
                         if (r.kind == "curve" && r.factor == x.drift.foreign) add(drift, r.value, side == &q.sens_after ? 100.0 : -100.0);
@@ -977,7 +978,7 @@ static int run(int argc, char** argv) {
                     w.key("rows");
                     auto rows_of = w.array();
                     for (auto it = from; it != d.end() && std::get<0>(it->first) == id.kind && std::get<1>(it->first) == id.factor; ++it) {
-                        const Va4& v = it->second.value;
+                        const Vas& v = it->second.value;
                         w.value(std::vector<double>{static_cast<double>(it->second.bucket), v[0], v[1], v[2], v[3]});
                     }
                 }
@@ -985,7 +986,7 @@ static int run(int argc, char** argv) {
             // vega dos fatores PCA por +1% relativo na vol do fator; o resto na unidade do motor.
             // Curvas (delta e vega) por vértice: 0-3m, 3-6m, 6-12m e, daí em diante, por ano
             auto vertex = [](double t) { t += 1e-9; return t < 0.25 ? 0.0 : t < 0.5 ? 0.25 : t < 1.0 ? 0.5 : std::floor(t); };
-            std::map<std::tuple<std::string, std::string, double>, Va4> g;
+            std::map<std::tuple<std::string, std::string, double>, Vas> g;
             for (const auto& [key, r] : d) {
                 double k = 1.0, tenor = r.tenor;
                 if (r.kind == "curve_vol") {

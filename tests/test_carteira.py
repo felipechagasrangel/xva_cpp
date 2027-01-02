@@ -79,6 +79,24 @@ class Market:
         n = bd(self.today, day)
         return math.exp(self.line(self.points[curve], n)) if n > 0 else 1.0
 
+    def survival(self, rating, t):
+        p = [(0.0, 0.0)] + [(float(r["anos"]), math.log(1 - float(r["pd"]))) for r in read(f"{self.f}/credito.csv") if r["rating"] == rating]
+        return math.exp(self.line(p, t))
+
+    def mva(self, ns, end):
+        """MVA somado dia a dia, sem o motor: margem x (captacao - remuneracao) x desconto x as duas sobrevivencias"""
+        rating = next(r["rating"] for r in read(f"{self.f}/netting_sets.csv") if r["netting_set"] == ns)
+        steps = [(bd(self.today, dt.date.fromisoformat(r["data"])), float(r["margem_postada"]), r["moeda"], 1e-4 * float(r["remuneracao_bp"])) for r in read(f"{self.f}/margem_inicial.csv") if r["netting_set"] == ns]
+        fund = [(float(r["ate_anos"] or 1e9), 1e-4 * float(r["spread_bp"])) for r in read(f"{self.f}/funding.csv") if r["curva"] == "captacao"]
+        out, day = 0.0, self.today
+        for n in range(end):
+            _, im, ccy, paid = [s for s in steps if s[0] <= n][-1]
+            D = self.P("DI", day) if ccy == "BRL" else self.spot[ccy + "BRL"] * self.P(ccy, day)
+            t = n / 252
+            out += im * (next(s for T, s in fund if t < T) - paid) * D * self.survival(rating, t) * self.survival("PROPRIO", t) / 252
+            day = add_bd(day, 1)
+        return out
+
     def quoted(self, p, day):  # termo cotado: ln F em linha reta
         return math.exp(self.line([(t, math.log(v)) for t, v in p], bd(self.today, day) / 252.0))
 
@@ -306,6 +324,18 @@ def test_validator():
         ("trades.csv", t("K004"), "ptax", "", "ptax"),
         ("trades.csv", t("D001"), "strike", "180", "0.02"),
         ("trades.csv", t("D001"), "ativo", "EMISSOR_Z", "cds.csv"),
+        ("margem_inicial.csv", lambda r: r["data"] == "2027-12-23", "netting_set", "XX", "nao esta em netting_sets.csv"),
+        ("margem_inicial.csv", lambda r: r["data"] == "2027-06-23", "data", "2026-12-23", "repetida ou fora de ordem"),
+        ("margem_inicial.csv", lambda r: r["data"] == "2027-06-23", "data", "2028-06-23", "repetida ou fora de ordem"),
+        ("margem_inicial.csv", lambda r: r["data"] == "2027-12-23", "data", "2045-12-20", "depois do ultimo vencimento"),
+        ("margem_inicial.csv", first, "data", "2026-12-28", "precisa ser a data da rodada"),
+        ("margem_inicial.csv", first, "margem_postada", "-1", ">= 0"),
+        ("margem_inicial.csv", first, "margem_postada", "", "margem_postada"),
+        ("margem_inicial.csv", first, "remuneracao_bp", "", "remuneracao_bp"),
+        ("margem_inicial.csv", first, "remuneracao_bp", "0.002", "AVISO"),
+        ("margem_inicial.csv", first, "moeda", "BRL", "mais de uma moeda"),
+        ("margem_inicial.csv", first, "moeda", "", "moeda"),
+        ("margem_inicial.csv", lambda r: r["netting_set"] == "C2-NS1" and r["data"] == "2026-12-23", "moeda", "USD", "mais de uma moeda"),
         ("medias.csv", first, "peso", "0.5", "somar 1"),
         ("extinguishers.csv", first, "referencia", "ZZZ", "rating de credito.csv"),
         ("pernas.csv", leg("S001", "1"), "taxa", "13.7", "0.13"),
@@ -358,7 +388,7 @@ def test_values_and_compare():
     sets, books, total = values(out, "netting_set"), values(out, "carteira"), values(out, "total")
     trades = values(out, "trade")
     of = {r["trade"]: r["netting_set"] for r in read(f"{EXAMPLE}/trades.csv")}
-    for m in ("cva", "dva", "fva", "colva", "mtm"):
+    for m in ("cva", "dva", "fva", "colva", "mva", "mtm"):
         s = sum(v for (i, k), v in sets.items() if k == m)
         check(f"soma dos netting sets = carteiras = total ({m})", math.isclose(s, total["TOTAL", m], rel_tol=1e-9, abs_tol=1e-6) and math.isclose(sum(v for (i, k), v in books.items() if k == m), s, rel_tol=1e-9, abs_tol=1e-6))
     for n in set(of.values()):
@@ -366,6 +396,13 @@ def test_values_and_compare():
         check(f"MtM do netting set = soma dos trades ({n})", n == "C1-NS1" or n == "C2-NS1" or abs(s - sets[n, "mtm"]) < 1.0, f"{s:.2f} {sets[n, 'mtm']:.2f}")
     check("FVA = captacao - aplicacao", all(math.isclose(sets[i, "fva"], sets[i, "fca"] - sets[i, "fba"], rel_tol=1e-9) for i, _ in sets))
     check("CVA e DVA positivos", all(v > 0 for (i, k), v in sets.items() if k in ("cva", "dva")))
+    m, last = Market(EXAMPLE), {}
+    for r in read(f"{out}/perfis.csv"):
+        last[r["netting_set"]] = max(last.get(r["netting_set"], ""), r["data"])
+    for n in ("C1-NS2", "C2-NS1"):
+        want = m.mva(n, bd(m.today, dt.date.fromisoformat(last[n])) + 21)  # o perfil traz o inicio de cada mes
+        check(f"MVA refeito dia a dia, fora do motor ({n})", want > 0 and abs(sets[n, "mva"] / want - 1) < 0.01, f"{sets[n, 'mva']:.2f} {want:.2f}")
+    check("sem margem inicial, MVA zero", sets["C1-NS1", "mva"] == 0 == sets["C2-NS2", "mva"])
     check("perfis e sensibilidades gravados", len(read(f"{out}/perfis.csv")) > 100 and len(read(f"{out}/sensibilidades.csv")) > 100)
 
     code, text = run(COMP, out, EXAMPLE)
@@ -388,6 +425,26 @@ def test_values_and_compare():
     check("comparador: falta dos dois lados", "1 faltam aqui, " in text and run(COMP, out, folder)[0] == 1, text)
     save([dict(r, medida="CVA") for r in ref])
     check("comparador: medida desconhecida", run(COMP, out, folder)[0] == 2)
+
+
+def test_margin_file():
+    folder = fresh("margem_jpy")
+    path = f"{folder}/margem_inicial.csv"
+    lines = open(path, encoding="utf-8").read()
+    write = lambda s: open(path, "w", encoding="utf-8", newline="\n").write(s)
+    write(lines.replace("USD", "JPY"))
+    check("margem em moeda fora do mercado: recusada", "a moeda JPY nao esta no mercado" in run(CALC, folder, "--validar")[1])
+    write("\n".join(x for x in lines.split("\n") if "C2-NS1" not in x) + "C2-NS1,2026-12-23,3000000,USD,0\n")
+    code, text = run(CALC, folder, "--validar")
+    check("margem em dolar num netting set com salto do dolar: aceita", code == 0, text[:300])
+    a, b = fresh("margem_com", None), fresh("margem_sem", None)
+    for with_it, to in ((True, a), (False, b)):
+        write(lines)
+        if not with_it:
+            os.remove(path)
+        run(CALC, folder, "--saida", to, "--netting-set", "C1-NS2", "--caminhos", "1000")
+    x, y = values(a, "netting_set"), values(b, "netting_set")
+    check("sem o arquivo, MVA zero e todo o resto igual ate o ultimo digito", y["C1-NS2", "mva"] == 0 < x["C1-NS2", "mva"] and all(x[k] == y[k] for k in y if k[1] != "mva"))
 
 
 def test_optional_files():
@@ -468,6 +525,6 @@ if __name__ == "__main__":
     test_independent(), test_parity(), test_validator()
     if "--sem-calculo" not in sys.argv:
         test_values_and_compare()
-    test_optional_files(), test_adapter_and_batch()
+    test_margin_file(), test_optional_files(), test_adapter_and_batch()
     print(f"{checks} checagens, {failures} falhas")
     sys.exit(1 if failures else 0)

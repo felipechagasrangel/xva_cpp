@@ -52,6 +52,7 @@ Para cada campo que pode ser zero de verdade, descubra como a origem diz "não p
 | `rodada.csv` | `fva_abate_colateral`, `ponderar_sobrevivencia` | `sim` |
 | `netting_sets.csv` | `saldo_colateral` | o que o CSA exigiria para o valor de hoje |
 | os três arquivos `_pfe` | todos | o PFE usa as vols e correlações dos VAs |
+| `margem_inicial.csv` | o arquivo, ou um netting set nele | MVA zero |
 
 ## 4. Ordem de preenchimento
 
@@ -67,7 +68,8 @@ Cada passo só usa nomes que o anterior já criou:
 | 6 | `credito.csv`, `funding.csv` | inclua o rating `PROPRIO` |
 | 7 | `netting_sets.csv` | rating que exista no passo 6 |
 | 8 | `trades.csv`, `pernas.csv`, `fluxos.csv` | um produto por vez, começando pelo swap |
-| 9 | `fixings.csv` e os demais | só se a carteira tiver |
+| 9 | `margem_inicial.csv` | só a que **nós** postamos. A remuneração é o spread sobre a curva livre de risco, em bp |
+| 10 | `fixings.csv` e os demais | só se a carteira tiver |
 
 ## 5. Mercado
 

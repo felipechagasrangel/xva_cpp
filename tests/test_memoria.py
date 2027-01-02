@@ -66,7 +66,7 @@ csa = {r["netting_set"]: r["csa"] for b in st.parts[D[1]] for r in st.read("nett
 for has in (0, 1):
     s = next(k for k in sets if csa[k] == has)
     x = read(tmp / f"memoria_{s}_{D[1]}.xlsx")
-    want = ["Precos", "Descontos", "Sobrevivencia", "Conta", "Resultado"] + ["Colateral"] * has + ["Fluxos", "Dados"]
+    want = ["Precos", "Descontos", "Sobrevivencia", "Conta", "Resultado"] + ["Colateral", "Margem"] * has + ["Fluxos", "Dados"]
     check(list(x) == want, f"abas {'com' if has else 'sem'} CSA: {', '.join(want)}")
     bad = [f for sh in x.values() for _, f in sh.values() if f for n in re.findall(r"'?([A-Za-z]+)'?!", f) if n not in x]
     empty = [f for name, sh in x.items() for _, f in sh.values() if f for r in re.findall(r"(?<![A-Za-z!$':])([A-Z]{1,3}\d+)\b", f) if r not in sh]
@@ -74,6 +74,8 @@ for has in (0, 1):
     fixed = [k for k, (v, f) in {**x["Conta"], **x["Sobrevivencia"]}.items() if not f and not k.startswith("A") and k not in ("A1",)]
     check(len(fixed) == 1, "Conta e Sobrevivencia so tem formulas (fora o fim do ultimo periodo)")
 
+paid = {r["netting_set"]: r["value"] for b in st.parts[D[1]] for r in st.read("measures", D[1], b) if r["measure"] == "mva"}
+check(all((paid[s] > 0) == bool(csa[s]) for s in sets), "na demo, MVA so nos netting sets com CSA")
 f = store / "measures" / f"date={D[1]}" / "CARTEIRA_1.csv"
 old = f.read_bytes()
 f.write_bytes(re.sub(rb"(C1-NS1,fva,)([^,]*)", lambda m: m[1] + repr(float(m[2]) + 1).encode(), old))

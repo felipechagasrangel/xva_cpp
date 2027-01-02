@@ -120,7 +120,7 @@ def store_weights(date, market):
 
 
 def from_store(points, sens):
-    """{netting set: {'vertex|DI|20280103|DI1F28': [cva, dva, fva, colva]}}, das sensibilidades de xva_db.load_sens."""
+    """{netting set: {'vertex|DI|20280103|DI1F28': [cva, dva, fva, colva, mva]}}, das sensibilidades de xva_db.load_sens."""
     rows = {}
     for (s, kind, f, b), (_, v) in sens.items():
         if kind in ("curve", "future"):

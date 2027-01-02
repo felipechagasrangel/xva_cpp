@@ -56,6 +56,7 @@ struct Options {
     Options() { cfg.funding_collateral = FundingCollateral::FromCsa; }
     double kva_cost = 0.0, capital_ratio = 0.08;
     bool kva_addon = false;
+    double margin = 0.0;
     long long dump = -1;
     std::string export_file, export_path_file;
 };
@@ -67,6 +68,7 @@ static void usage() {
         "        --own-spread BP (0: CVA unilateral)  --no-survival-weighting\n"
         "        --fva-collateral none|csa  --no-reuse  --col-spread-rec BP  --col-spread-post BP\n"
         "        --bumps N (fatores conferidos por bump)  --vega  --no-tape  --no-mta-study  --dump-path ID\n"
+        "        --margin REAIS (margem inicial inventada em cada netting set, metade depois de 2 anos)\n"
         "        --kva GAMMA (ex.: 0.10)  --capital-ratio X (0.08)  --ead epe|addon\n"
         "        --mta-smooth W (0 a 1; 0 = pathwise)  --mta-method boundary|trigger\n"
         "        --export ARQ.json  --export-path ID ARQ.json  (depois: py tools/plot_xva.py ARQ.json)\n");
@@ -105,6 +107,7 @@ static Options parse(int argc, char** argv) {
             o.cfg.funding_collateral = v == "csa" ? FundingCollateral::FromCsa : FundingCollateral::None;
         }
         else if (a == "--kva") o.kva_cost = std::stod(next());
+        else if (a == "--margin") o.margin = std::stod(next());
         else if (a == "--capital-ratio") o.capital_ratio = std::stod(next());
         else if (a == "--ead") {
             const std::string v = next();
@@ -376,6 +379,8 @@ static int run(Options o) {
     title("1. Cenario");
     const auto mkt = sample::market(o.size);
     auto sets = sample::portfolio(o.size, o.csa);
+    if (o.margin > 0.0)
+        for (auto& s : sets) s.margin = InitialMargin{{0.0, 2.0}, {o.margin, 0.5 * o.margin}, {0.002, 0.002}, ""};
     o.cfg.capital.cost = o.kva_cost, o.cfg.capital.ratio = o.capital_ratio;
     o.cfg.capital.method = o.kva_addon ? CapitalMethod::AddOn : CapitalMethod::Epe;
     for (std::size_t n = 0; n < sets.size(); ++n) o.cfg.capital.weights.push_back(corporate_weights(n ? "BB" : "BBB"));  // ratings inventados
@@ -465,11 +470,12 @@ static int run(Options o) {
     std::printf(" %-22s %16.2f %14.2f\n %-22s %16.2f %14.2f\n", "CVA", h.cva, h.cva_se, "- DVA", h.dva, h.dva_se);
     std::printf(" %-22s %16.2f %14.2f   (FCA %.2f - FBA %.2f)\n", "+ FVA", h.fva, h.fva_se, h.fca, h.fba);
     std::printf(" %-22s %16.2f %14.2f   (+ e custo)\n", "+ ColVA", h.colva, h.colva_se);
+    std::printf(" %-22s %16.2f %14s   %s\n", "+ MVA", h.mva, "", o.margin > 0.0 ? "sem simulacao: o perfil da margem vem pronto" : "sem margem inicial (use --margin)");
     std::printf(" %-22s %16.2f %14s   a deduzir de V(0)\n", "= Total", h.total(), "");
     if (!h.kva.sets.empty()) {
         std::printf(" %-22s %16.2f %14s   (CCR %.2f + CVA %.2f; gamma %.1f%%, capital %.1f%% do RWA, EAD por %s)\n", "+ KVA", h.kva.total(), "", h.kva.ccr, h.kva.cva,
                     100.0 * o.cfg.capital.cost, 100.0 * o.cfg.capital.ratio, o.kva_addon ? "SA-CCR simplificado" : "EPE");
-        std::printf(" %-22s %16.2f %14s   o MVA ainda nao existe\n", "= Total com KVA", h.total_with_kva(), "");
+        std::printf(" %-22s %16.2f %14s\n", "= Total com KVA", h.total_with_kva(), "");
         for (std::size_t n = 0; n < h.kva.sets.size(); ++n)
             std::printf("   %-20s %16.2f %14s   capital hoje: CCR %.0f + CVA %.0f\n", h.kva.sets[n].id.c_str(), h.kva.sets[n].total(), "", h.kva.sets[n].k_ccr[0], h.kva.sets[n].k_cva[0]);
     }
@@ -481,12 +487,12 @@ static int run(Options o) {
         std::printf(" %-10s %14.2f %14.2f %14.2f %14.0f\n", s.id.c_str(), s.cva, s.dva, s.colva,
                     *std::max_element(s.pfe.begin(), s.pfe.end()));
     const XvaCurves curves = e.xva_curves();
-    std::printf("\n Spreads, +1 bp em todas as faixas (so com os perfis, sem resimular):\n %-22s %12s %12s %12s %12s %12s\n",
-                "", "CVA", "DVA", "FVA", "ColVA", "Total");
+    std::printf("\n Spreads, +1 bp em todas as faixas (so com os perfis, sem resimular):\n %-22s %12s %12s %12s %12s %12s %12s\n",
+                "", "CVA", "DVA", "FVA", "ColVA", "MVA", "Total");
     auto line = [](const std::string& name, const std::vector<XvaMeasures>& v) {
         XvaMeasures m;
         for (const auto& x : v) m += x;
-        std::printf(" %-22s %12.2f %12.2f %12.2f %12.2f %12.2f\n", name.c_str(), m.cva, m.dva, m.fva(), m.colva, m.total());
+        std::printf(" %-22s %12.2f %12.2f %12.2f %12.2f %12.2f %12.2f\n", name.c_str(), m.cva, m.dva, m.fva(), m.colva, m.mva, m.total());
     };
     for (std::size_t n = 0; n < sets.size(); ++n) line("CR01 " + sets[n].id, cr01(h, curves, n));
     line("Own CR01 (DVA01)", own_cr01(h, curves));
@@ -497,12 +503,12 @@ static int run(Options o) {
     const auto fac = sampled_factors(eb, o.bumps);
     using Grad = State GenericResult::*;
     const std::pair<const char*, Grad> measures[] = {{"CVA", &GenericResult::dcva}, {"DVA", &GenericResult::ddva},
-                                                     {"FVA", &GenericResult::dfva}, {"ColVA", &GenericResult::dcolva}};
+                                                     {"FVA", &GenericResult::dfva}, {"ColVA", &GenericResult::dcolva}, {"MVA", &GenericResult::dmva}};
     // do delta por unidade para +1 bp (curva) ou +1% relativo (spot)
     auto unit = [&](const Factor& f) {
         return f.block < mkt.curves.size() ? 1e-4 : 0.01 * dot(f.dir, e.state());
     };
-    double err[4]{}, err_block = 0.0, t_bump = 0.0;
+    double err[5]{}, err_block = 0.0, t_bump = 0.0;
     std::vector<xva_report::BumpRow> rows;
     std::size_t skipped = 0;
     if (!fac.empty()) std::printf(" %-12s %16s %16s %10s\n", "fator", "dCVA hibrido", "dCVA bump", "erro rel.");
@@ -510,10 +516,10 @@ static int run(Options o) {
         const auto t0 = std::chrono::steady_clock::now();
         const BumpResult b = bump(eb, fac[i].dir, fac[i].eps);
         t_bump += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        const double num[] = {b.dcva, b.ddva, b.dfva, b.dcolva};
+        const double num[] = {b.dcva, b.ddva, b.dfva, b.dcolva, b.dmva};
         const bool spot = fac[i].block == mkt.curves.size();
         rows.push_back({fac[i].name, spot ? "+1%" : "+1 bp", {}, {}, {}});
-        for (int m = 0; m < 4; ++m) {
+        for (int m = 0; m < 5; ++m) {
             rows.back().hybrid.push_back(dot(h.*measures[m].second, fac[i].dir) * unit(fac[i]));
             rows.back().bump.push_back(num[m] * unit(fac[i]));
             const State& g = h.*measures[m].second;
@@ -549,16 +555,16 @@ static int run(Options o) {
             }
     }
     if (!fac.empty())
-        std::printf("\n erro maximo relativo do hibrido contra o bump (%zu fatores):\n   CVA %.1e, DVA %.1e, FVA %.1e, ColVA %.1e\n"
+        std::printf("\n erro maximo relativo do hibrido contra o bump (%zu fatores):\n   CVA %.1e, DVA %.1e, FVA %.1e, ColVA %.1e, MVA %.1e\n"
                     "   (ponto a ponto; %zu deltas < 0,1%% do maior ficam fora) e %.1e do maior delta do bloco\n",
-                    fac.size(), err[0], err[1], err[2], err[3], skipped, err_block);
+                    fac.size(), err[0], err[1], err[2], err[3], err[4], skipped, err_block);
     if (o.tape) std::printf(" erro maximo relativo do hibrido contra a fita: %.1e do maior delta do bloco\n", err_t);
 
     const double t_all = fac.empty() ? 2.0 * double(rf) * t_v : t_bump / double(fac.size()) * double(rf);
     std::printf("\n %u threads; compilacao dos trades: %.2f ms (incluida)\n\n", h.threads, compile * 1e3);
     std::printf(" %-36s %12s %10s %12s\n", "", "tempo", "x so XVA", "pico de RAM");
     std::printf(" %-36s %10.4f s %10.2f %12s\n", "so XVA (sem deltas)", t_v, 1.0, "");
-    std::printf(" %-36s %10.4f s %10.2f %9.0f MB\n", "hibrido: 4 XVAs e todos os deltas", t_h, t_h / t_v, mem_h);
+    std::printf(" %-36s %10.4f s %10.2f %9.0f MB\n", "hibrido: 5 XVAs e todos os deltas", t_h, t_h / t_v, mem_h);
     std::printf(" %-36s %10.4f s %10.2f %9.0f MB\n", ("bump: todos os " + std::to_string(rf) + " (projetado)").c_str(), t_all,
                 t_all / t_v, mem_b);
     if (o.tape) {
@@ -578,7 +584,7 @@ static int run(Options o) {
         x.vega = o.vega ? &hv : nullptr;
         x.validation = std::move(rows);
         x.mta = std::move(mta);
-        x.timings = {{"Só XVA", t_v, 0.0}, {"Híbrido: 4 XVAs + deltas", t_h, mem_h}};
+        x.timings = {{"Só XVA", t_v, 0.0}, {"Híbrido: 5 XVAs + deltas", t_h, mem_h}};
         if (o.vega) x.timings.push_back({"Híbrido: deltas + vegas", t_hv, mem_hv});
         if (o.tape) x.timings.push_back({"Fita completa: deltas", t_t, mem_t});
         x.timings.push_back({"Bump: " + std::to_string(rf) + " deltas", t_all, 0.0, true});

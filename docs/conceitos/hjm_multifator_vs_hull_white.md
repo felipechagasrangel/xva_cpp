@@ -377,7 +377,7 @@ A parte difícil é `IM(t, ω)`: a margem que seria exigida em cada cenário fut
 | AAD por data | o adjunto da função de precificação em cada caminho e data dá todos os deltas futuros | precificação × 3–5 | produtos com fórmula, deltas não triviais |
 | AMC | regredir a variância condicional de `ΔV` no MPOR no estado, e usar `IM ≈ 2,33·σ_cond` (ou a SIMM sobre deltas regredidos) | regressão por data | produtos sem fórmula |
 
-**No código deste projeto**, o MVA entra no mesmo laço caminho a caminho em que o CSA já é calculado:
+**No código deste projeto** está a parte que não depende do cenário: com um perfil `IM(t)` informado, o MVA sai das curvas de hoje ([mva.md](mva.md)). Para a margem por cenário, ele entraria no mesmo laço em que o CSA já é calculado:
 - calcular `IM(t, ω)` junto com o MtM;
 - acumular `E[D·IM]` por data;
 - integrar com a curva de funding, como o FVA.

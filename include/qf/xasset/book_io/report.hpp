@@ -39,7 +39,7 @@ inline void run_sets(const Case& c, bool sensitivities, const std::string& only,
     using Paths = std::vector<std::array<double, 4>>;
     struct Sum {
         double mtm = 0.0, fca = 0.0, fba = 0.0, notional = 0.0;
-        Va4 v{};
+        Vas v{};
         Paths paths;
     };
     GenericConfig cfg = c.config;
@@ -49,7 +49,11 @@ inline void run_sets(const Case& c, bool sensitivities, const std::string& only,
     for (const auto& t : c.trades) size[t.set] += t.notional_brl;
     auto rows = [&](const std::string& level, const std::string& id, const std::string& group, const Sum& s) {
         out.rows.push_back({level, id, group, "mtm", s.mtm, {}, s.notional});
-        for (std::size_t m = 0; m < 4; ++m) {
+        for (std::size_t m = 0; m < kVaNames.size(); ++m) {
+            if (m >= 4) {  // MVA: não é simulado, e por isso não tem erro padrão
+                out.rows.push_back({level, id, group, kVaNames[m], s.v[m], {}, s.notional});
+                continue;
+            }
             std::vector<double> x;
             for (const auto& p : s.paths) x.push_back(p[m]);
             out.rows.push_back({level, id, group, kVaNames[m], s.v[m], distribution(std::move(x), cfg.antithetic).std_error, s.notional});
@@ -60,7 +64,8 @@ inline void run_sets(const Case& c, bool sensitivities, const std::string& only,
     auto accumulate = [](Sum& a, const Sum& b) {
         a.mtm += b.mtm, a.fca += b.fca, a.fba += b.fba, a.notional += b.notional, add(a.v, b.v);
         if (a.paths.empty()) a.paths.resize(b.paths.size());
-        for (std::size_t p = 0; p < b.paths.size(); ++p) add(a.paths[p], b.paths[p]);
+        for (std::size_t p = 0; p < b.paths.size(); ++p)
+            for (std::size_t m = 0; m < 4; ++m) a.paths[p][m] += b.paths[p][m];
     };
     Sum all;
     for (const Book& b : c.data.books) {
@@ -70,7 +75,7 @@ inline void run_sets(const Case& c, bool sensitivities, const std::string& only,
             if (progress) progress(n.set.id);
             Sum s;
             auto take = [&](const GenericEngine& e, const GenericResult& r) {
-                s.mtm = e.dump_path(0).mtm[0], s.fca = r.fca, s.fba = r.fba, s.v = va4(r), s.paths = r.paths, s.notional = size[n.set.id];
+                s.mtm = e.dump_path(0).mtm[0], s.fca = r.fca, s.fba = r.fba, s.v = vas(r), s.paths = r.paths, s.notional = size[n.set.id];
                 const std::vector<double> epe = at_months(r, r.sets[0].epe), ene = at_months(r, r.sets[0].ene);
                 for (std::size_t k = 0; k < epe.size(); ++k) {
                     const long day = c.calendar.add(c.today, static_cast<int>(k) * kDaysPerBucket);
@@ -127,8 +132,8 @@ inline void write_result(const CaseResult& r, const std::string& folder, bool pr
     if (!sens) std::filesystem::remove(folder + "/sensibilidades.csv");
     else {
         auto s = open("sensibilidades.csv");
-        s << "netting_set,tipo,fator,faixa,anos,cva,dva,fva,colva\n";
-        for (const auto& [id, x] : r.sens) s << id << ',' << x.kind << ',' << x.factor << ',' << x.bucket << ',' << num(x.tenor) << ',' << full(x.value[0]) << ',' << full(x.value[1]) << ',' << full(x.value[2]) << ',' << full(x.value[3]) << '\n';
+        s << "netting_set,tipo,fator,faixa,anos,cva,dva,fva,colva,mva\n";
+        for (const auto& [id, x] : r.sens) s << id << ',' << x.kind << ',' << x.factor << ',' << x.bucket << ',' << num(x.tenor) << ',' << full(x.value[0]) << ',' << full(x.value[1]) << ',' << full(x.value[2]) << ',' << full(x.value[3]) << ',' << full(x.value[4]) << '\n';
     }
 }
 

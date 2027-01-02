@@ -74,6 +74,7 @@ static int run(int argc, char** argv) {
     GenericConfig cfg = sample::daily_config(paths);
     cfg.n_threads = 1;
     sample::DailyBooks world({5, 4, 3, 4}, seed, files);
+    world.add_initial_margin();
     std::printf(" XVA total (a deduzir de V(0)), em mil. Previsto = sensibilidades de D-1 x variacao do mercado.\n\n");
     std::printf(" %-10s %-12s %10s %10s | %9s %9s %9s %9s | %9s %9s\n", "data", "carteira", "D-1", "D", "tempo", "mercado",
                 "credito+f", "posicao", "previsto", "slippage");

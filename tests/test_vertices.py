@@ -109,8 +109,8 @@ for s, x in page.items():
     for f in {k[2] for k in raw if k[0] == s and k[1] == "curve"}:
         w = vertices.weights(day, "curve", f, [market["curve", f, j] for j in range(sum(1 for k in market if k[:2] == ("curve", f)))])
         for n, d, p in w:
-            want = [sum(p[k[3]] * v[1][q] for k, v in raw.items() if k[:3] == (s, "curve", f)) for q in range(4)]
-            have = x["sens"].get(f"vertex|{f}|{d.replace('-', '')}|{n}", [0.0] * 4)
+            want = [sum(p[k[3]] * v[1][q] for k, v in raw.items() if k[:3] == (s, "curve", f)) for q in range(5)]
+            have = x["sens"].get(f"vertex|{f}|{d.replace('-', '')}|{n}", [0.0] * 5)
             seen += 1
             ok += all(abs(a - b) <= 1e-5 * abs(a) + 1e-9 for a, b in zip(want, have))
 check(seen > 20 and ok == seen, f"carteira: {seen} vertices de {len(page)} netting sets iguais aos das sensibilidades gravadas")

@@ -18,12 +18,12 @@ static std::string fmt(const char* f, double a, double b = 0.0) {
     std::snprintf(s, sizeof s, f, a, b);
     return s;
 }
-static double dist(const Va4& a, const Va4& b) {
+static double dist(const Vas& a, const Vas& b) {
     double d = 0.0;
-    for (std::size_t m = 0; m < 4; ++m) d = std::max(d, std::fabs(a[m] - b[m]));
+    for (std::size_t m = 0; m < a.size(); ++m) d = std::max(d, std::fabs(a[m] - b[m]));
     return d;
 }
-static double size(const Va4& a) { return dist(a, Va4{}); }
+static double size(const Vas& a) { return dist(a, Vas{}); }
 
 static SetExplain explain_one(const Snapshot& a, const Snapshot& b, std::size_t n, const GenericConfig& cfg) {
     const RatedSet &p = a.books[0].sets[n], &c = b.books[0].sets[n];
@@ -49,7 +49,7 @@ int main() {
         GenericConfig c = cfg;
         c.own = d0.own, c.col_spread_rec = d0.col_rec, c.col_spread_post = d0.col_post;
         const auto whole = GenericEngine(d0.market, all, d0.fund, c).run(SensMode::Hybrid);
-        Va4 sum{};
+        Vas sum{};
         State g = GenericEngine(d0.market, all, d0.fund, c).zero_state();
         double set_err = 0.0, big = 0.0, gerr = 0.0;
         for (std::size_t n = 0; n < sets.size(); ++n) {
@@ -61,8 +61,8 @@ int main() {
         for (std::size_t k = 0; k < g.curve.size(); ++k)
             for (std::size_t j = 0; j < g.curve[k].size(); ++j)
                 big = std::max(big, std::fabs(whole.dcva.curve[k][j])), gerr = std::max(gerr, std::fabs(whole.dcva.curve[k][j] - g.curve[k][j]));
-        check(dist(sum, va4(whole)) < 1e-9 * size(sum) && set_err < 1e-9 * whole.cva,
-              fmt("stable_draws: soma dos netting sets isolados = carteira inteira (dif. %.1e)", dist(sum, va4(whole)) / size(sum)));
+        check(dist(sum, vas(whole)) < 1e-9 * size(sum) && set_err < 1e-9 * whole.cva,
+              fmt("stable_draws: soma dos netting sets isolados = carteira inteira (dif. %.1e)", dist(sum, vas(whole)) / size(sum)));
         check(gerr < 1e-9 * big, fmt("idem para os deltas de CVA (dif. %.1e)", gerr / big));
     }
     {  // os sorteios correlacionados e as pontes: martingal dos ativos e das curvas, com nós no meio do mês
@@ -126,7 +126,7 @@ int main() {
     double close = 0.0, other = 0.0, slip = 0.0, moved = 0.0, left = 0.0;
     for (std::size_t n = 0; n < d1.books[0].sets.size(); ++n) {
         const auto x = explain_one(d0, d1, n, cfg);
-        Va4 sum = x.previous;
+        Vas sum = x.previous;
         for (const auto& r : x.rows) add(sum, r.actual);
         close = std::max(close, dist(sum, x.current));
         other = std::max(other, size(row(x, Effect::Other)->actual) / size(x.current));
@@ -190,7 +190,7 @@ int main() {
         const auto in = explain_set(d0, nullptr, nullptr, d1, &q, &r, {}, cfg);
         const SetRun r0 = official_run(d0, sets[0], cfg);
         const auto out = explain_set(d0, &sets[0], &r0, d1, nullptr, nullptr, market_moves(d0, d1), cfg);
-        Va4 sum = out.previous;
+        Vas sum = out.previous;
         for (const auto& k : out.rows) add(sum, k.actual);
         check(dist(in.rows[0].actual, r.v) == 0.0 && size(sum) < 1e-6 && row(out, Effect::Exits), "netting set novo e netting set encerrado fecham");
         check(dist(in.files.explain_pos(), r.v) + size(in.files.cross()) == 0.0 && dist(out.files.explain_pos(), row(out, Effect::Exits)->actual) < 1e-9 && size(out.files.standard) == 0.0, "nos arquivos, os dois ficam em explain_pos");
@@ -222,11 +222,11 @@ int main() {
             RatedSet q = aged(t.market), old = c;
             q.rating = c.rating, q.set.lgd = c.set.lgd;
             old.set.trades.pop_back();
-            const Va4 a = official_run(d0, sets[n], cfg).v, b = official_run(z, c, cfg).v;
+            const Vas a = official_run(d0, sets[n], cfg).v, b = official_run(z, c, cfg).v;
             gap = std::max({gap, dist(f.standard_prev, a), dist(f.standard, b), dist(f.theta, official_run(t, aged(t.market), cfg).v), dist(f.market, official_run(m, aged(z.market, &z.fixings), cfg).v), dist(f.pd, official_run(p, q, cfg).v),
                             dist(f.pos, official_run(z, old, cfg).v)});
             step = std::max(step, dist(f.explain_pos(), row(x, Effect::Entries)->actual));
-            Va4 back = f.explain_theta();
+            Vas back = f.explain_theta();
             add(back, f.explain_market()), add(back, f.explain_pd()), add(back, f.explain_pos()), add(back, f.cross());
             cross = std::max(cross, dist(back, x.current - x.previous));
         }

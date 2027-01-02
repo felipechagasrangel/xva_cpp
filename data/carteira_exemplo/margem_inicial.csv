@@ -1,0 +1,8 @@
+# INVENTADO: exemplo do formato, nao sao dados de mercado nem trades reais
+# margem inicial que nos postamos. Cada valor vale da data dele ate a data seguinte, e o ultimo ate o fim da carteira
+netting_set,data,margem_postada,moeda,remuneracao_bp
+C1-NS2,2026-12-23,900000,USD,20
+C1-NS2,2027-06-23,700000,USD,20
+C1-NS2,2027-12-23,300000,USD,20
+C2-NS1,2026-12-23,3000000,BRL,0
+C2-NS1,2027-07-01,2000000,BRL,0

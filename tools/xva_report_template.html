@@ -15,16 +15,16 @@
 /*LIB*/
 const DATA = /*DATA*/null;
 const R = DATA.report, P = DATA.path;
-const M = [["dcva","CVA","--s1"],["ddva","DVA","--s2"],["dfva","FVA","--s3"],["dcolva","ColVA","--s4"]];
+const M = [["dcva","CVA","--s1"],["ddva","DVA","--s2"],["dfva","FVA","--s3"],["dcolva","ColVA","--s4"],["dmva","MVA","--s5"]].filter(q=>q[0]!=="dmva"||R.summary.mva);
 
-const waterfall=()=>{const q=R.summary;return cascade([["CVA",q.cva],["− DVA",-q.dva],["+ FCA",q.fca],["− FBA",-q.fba],["+ ColVA",q.colva]],"Total","a deduzir de V(0)");};
+const waterfall=()=>{const q=R.summary;return cascade([["CVA",q.cva],["− DVA",-q.dva],["+ FCA",q.fca],["− FBA",-q.fba],["+ ColVA",q.colva],...(q.mva?[["+ MVA",q.mva]]:[])],"Total","a deduzir de V(0)");};
 
 // ---- páginas ------------------------------------------------------------------------
 const state={ns:"*",measure:"dcva",gran:null};
 const filters=(...f)=>el("div",{class:"filters"},...f);
 const pick=(label,key,opts,redraw)=>{const s=el("select",{onchange:e=>{state[key]=e.target.value;redraw();}},...opts.map(([v,t])=>{const o=el("option",{value:v},t);if(state[key]===v)o.selected=true;return o;}));return el("label",{},label,s);};
-const valOf=(o,m)=>m==="total"?o.dcva.map?o.dcva.map((v,i)=>v-o.ddva[i]+o.dfva[i]+o.dcolva[i]):o.dcva-o.ddva+o.dfva+o.dcolva:o[m];
-const MS=[...M.map(([k,n])=>[k,n]),["total","Total (CVA − DVA + FVA + ColVA)"]];
+const valOf=(o,m)=>m==="total"?o.dcva.map?o.dcva.map((v,i)=>v-o.ddva[i]+o.dfva[i]+o.dcolva[i]+o.dmva[i]):o.dcva-o.ddva+o.dfva+o.dcolva+o.dmva:o[m];
+const MS=[...M.map(([k,n])=>[k,n]),["total","Total (CVA − DVA + FVA + ColVA + MVA)"]];
 const mColor=m=>m==="total"?css("--ink2"):css(M.find(q=>q[0]===m)[2]);
 const mName=m=>m==="total"?"Total":M.find(q=>q[0]===m)[1];
 const share=(r,x)=>x?nf(1).format(r/x)+"×":"";
@@ -32,12 +32,12 @@ const share=(r,x)=>x?nf(1).format(r/x)+"×":"";
 function pgResumo(){
   const s=R.summary,m=R.meta,b=R.validation.timings.find(t=>t.projected),T=(l,v,d,h)=>el("div",{class:"tile"+(h?" hero":"")},el("div",{class:"l"},l),el("div",{class:"v"},v),el("div",{class:"d"},d||""));
   const se=x=>"erro padrão "+fmt(x);
-  return[el("div",{class:"tiles"},T("Total a deduzir de V(0)",compact(s.total),"CVA − DVA + FVA + ColVA, em R$",true),T("CVA",compact(s.cva),se(s.cva_se)),T("− DVA",compact(-s.dva),se(s.dva_se)),T("BCVA",compact(s.bcva),"CVA − DVA"),
-    T("FVA",compact(s.fva),`FCA ${compact(s.fca)} · FBA ${compact(s.fba)}`),T("ColVA",compact(s.colva),se(s.colva_se)),
+  return[el("div",{class:"tiles"},T("Total a deduzir de V(0)",compact(s.total),"CVA − DVA + FVA + ColVA + MVA, em R$",true),T("CVA",compact(s.cva),se(s.cva_se)),T("− DVA",compact(-s.dva),se(s.dva_se)),T("BCVA",compact(s.bcva),"CVA − DVA"),
+    T("FVA",compact(s.fva),`FCA ${compact(s.fca)} · FBA ${compact(s.fba)}`),T("ColVA",compact(s.colva),se(s.colva_se)),s.mva?T("MVA",compact(s.mva),"custo da margem inicial postada"):T("MVA","0","sem margem inicial nesta rodada"),
     s.kva!=null?T("KVA",compact(s.kva),`CCR ${compact(s.kva_ccr)} · CVA ${compact(s.kva_cva)}. Fora do total`):null,s.kva!=null?T("Total com KVA",compact(s.total_with_kva),"custo econômico, não contábil"):null,
     T("Só XVA",secs(m.seconds_xva),"sem deltas"),T("Híbrido",secs(m.seconds_hybrid),share(m.seconds_hybrid,m.seconds_xva)+" o tempo só do XVA"),
     b?T("Ganho sobre o bump",nf(0).format(b.seconds/m.seconds_hybrid)+"×","tempo do bump projetado"):null,T("Pico de RAM",nf(0).format(m.ram_bytes/1048576)+" MB","até o híbrido")),
-    el("div",{class:"grid"},card("Do CVA ao total","Cada barra parte de onde a anterior parou",waterfall,[["Parcela","R$"],[["CVA",s.cva],["− DVA",-s.dva],["+ FCA",s.fca],["− FBA",-s.fba],["+ ColVA",s.colva],["Total",s.total]]],{wide:true}),perSet(),capitalCard())];
+    el("div",{class:"grid"},card("Do CVA ao total","Cada barra parte de onde a anterior parou",waterfall,[["Parcela","R$"],[["CVA",s.cva],["− DVA",-s.dva],["+ FCA",s.fca],["− FBA",-s.fba],["+ ColVA",s.colva],["+ MVA",s.mva],["Total",s.total]]],{wide:true}),perSet(),capitalCard())];
 }
 // Capital que a carteira pede em cada data, trazido a hoje
 function capitalCard(){
@@ -47,7 +47,7 @@ function capitalCard(){
 }
 function perSet(){
   const ns=R.netting_sets,own=R.meta.funding_scope==="netting_set",fv=n=>own?(R.funding.find(f=>f.id===n.id)||{}).fva:null;
-  const ser=[["CVA","--s1",n=>n.cva],["DVA","--s2",n=>n.dva],...(own?[["FVA","--s3",fv]]:[]),["ColVA","--s4",n=>n.colva]];
+  const ser=[["CVA","--s1",n=>n.cva],["DVA","--s2",n=>n.dva],...(own?[["FVA","--s3",fv]]:[]),["ColVA","--s4",n=>n.colva],...(R.summary.mva?[["MVA","--s5",n=>n.mva]]:[])];
   return card("Por netting set",own?"R$":"R$. O FVA é do portfólio e não se divide por netting set",()=>[legend(ser.map(q=>[q[0],css(q[1])])),bars({w:1100,h:230,cats:ns.map(n=>n.id),series:ser.map(q=>({name:q[0],color:css(q[1]),y:ns.map(q[2])})),unit:"R$"})],
     [["Netting set",...ser.map(q=>q[0]),"PFE máximo"],ns.map(n=>[n.id,...ser.map(q=>q[2](n)),Math.max(...n.pfe)])],{wide:true});
 }
@@ -92,7 +92,7 @@ function pgSpreads(){
 }
 function pgValidacao(){
   const v=R.validation,x=v.timings[0].seconds,out=[card("Tempo e memória","Tempo em vezes o cálculo só do XVA",null,[["Etapa","Tempo","× só XVA","Pico de RAM"],v.timings.map(t=>[t.name+(t.projected?" (projetado)":""),secs(t.seconds),share(t.seconds,x),t.ram_mb==null?"–":nf(0).format(t.ram_mb)+" MB"])],{wide:true})];
-  if(v.bumps.length){const top=[0,1,2,3].map(k=>Math.max(...v.bumps.map(b=>Math.abs(b.bump[k])))),err=(b,r)=>Math.max(...[0,1,2,3].map(k=>top[k]?Math.abs(b.hybrid[k]-r[k])/top[k]:0)),tape=v.bumps.some(b=>b.tape);
+  if(v.bumps.length){const top=M.map((_,k)=>Math.max(...v.bumps.map(b=>Math.abs(b.bump[k])))),err=(b,r)=>Math.max(...M.map((_,k)=>top[k]?Math.abs(b.hybrid[k]-r[k])/top[k]:0)),tape=v.bumps.some(b=>b.tape);
     for(const[k,,]of M.entries()){if(!top[k])continue;out.push(card(`${M[k][1]}: híbrido${tape?" × fita":""} × bump`,"Amostra de fatores, R$",null,[["Fator","Choque","Híbrido",...(tape?["Fita"]:[]),"Bump","Dif. híbrido − bump"],v.bumps.map(b=>[b.factor,b.unit,b.hybrid[k],...(tape?[b.tape[k]]:[]),b.bump[k],sci(Math.abs(b.hybrid[k]-b.bump[k])/top[k])])]));}
     const w=Math.max(...v.bumps.map(b=>err(b,b.bump))),wt=tape?Math.max(...v.bumps.map(b=>err(b,b.tape))):null;
     out.push(el("p",{class:"note"},`A diferença é relativa ao maior delta da medida na amostra. Maior diferença: ${sci(w)} contra o bump${tape?`, ${sci(wt)} contra a fita`:""}.`+(R.meta.csa_mode==="mta"?" Com MTA, este bump é pequeno demais para ver os saltos do colateral, então concordar aqui não prova o delta: veja o quadro do MTA.":"")));}

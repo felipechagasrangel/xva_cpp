@@ -20,7 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 TEMPLATE = HERE / "xva_report_template.html"
-MEASURES = ("dcva", "ddva", "dfva", "dcolva")
+MEASURES = ("dcva", "ddva", "dfva", "dcolva", "dmva")
 
 
 def compose(template, data):
@@ -64,7 +64,7 @@ def same_len(v, n, what):
 
 def check_report(d):
     s, t, tp = d["summary"], d["timeline"]["t"], d["timeline"]["t_pfe"]
-    close(s["cva"] - s["dva"] + s["fca"] - s["fba"] + s["colva"], s["total"], "cascata nao fecha no total")
+    close(s["cva"] - s["dva"] + s["fca"] - s["fba"] + s["colva"] + s["mva"], s["total"], "cascata nao fecha no total")
     if "capital" in d:
         q = d["capital"]["netting_sets"]
         close(sum(n["ccr"] for n in q), s["kva_ccr"], "KVA de CCR por netting set")
@@ -73,7 +73,7 @@ def check_report(d):
         for n in q:
             same_len(n["k_ccr"], len(t), f"{n['id']}.k_ccr")
             same_len(n["k_cva"], len(t), f"{n['id']}.k_cva")
-    for k in ("cva", "dva", "colva"):
+    for k in ("cva", "dva", "colva", "mva"):
         close(sum(n[k] for n in d["netting_sets"]), s[k], f"soma dos netting sets, {k}")
     close(sum(f["fva"] for f in d["funding"]), s["fva"], "soma dos conjuntos de funding")
     for block in (d["netting_sets"], d.get("without_csa", {}).get("netting_sets", [])):

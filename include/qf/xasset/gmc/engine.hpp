@@ -52,8 +52,9 @@ public:
     };
     std::vector<GroupInfo> collateral_groups() const;
     std::size_t ring_rows() const { return ring_; }  // linhas da janela circular do MPOR
-    bool curve_active(std::size_t c) const { return curve_on_[c]; }
-    bool scalar_active(std::size_t x) const { return scalar_on_[x]; }
+    // Simulados, ou usados só pela margem inicial, que não cria fator sorteado
+    bool curve_active(std::size_t c) const { return curve_on_[c] || margin_curve_[c]; }
+    bool scalar_active(std::size_t x) const { return scalar_on_[x] || margin_scalar_[x]; }
     std::size_t active_buckets() const { return Mact_; }
     // Entradas com sensibilidade não trivial: baldes das curvas ativas até o horizonte e ativos
     std::size_t n_risk_factors() const;
@@ -360,6 +361,7 @@ private:
     // fatores
     std::size_t num_ = 0, n_active_ = 0, n_draw_ = 0;
     std::vector<bool> curve_on_, scalar_on_;
+    std::vector<bool> margin_curve_, margin_scalar_;  // usados pela margem inicial
     std::vector<std::size_t> fac_curve_, fac_scalar_, dom_, for_;  // dom_ e for_: curvas do drift de cada ativo
     std::vector<std::string> factors_;
     std::vector<double> L_;

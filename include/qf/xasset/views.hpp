@@ -53,7 +53,7 @@ inline std::vector<FlowRow> cash_flows(const GenericMarket& m, const std::vector
 
 struct ProfileRow {
     double t0 = 0.0, t1 = 0.0;
-    Va4 v{};
+    Vas v{};
     double need = 0.0, excess = 0.0;  // o que se espera captar e o que se espera sobrar no período, x prazo
 };
 // Um netting set. É a integral do XVA aberta por período, em valor de hoje.
@@ -69,7 +69,8 @@ inline std::vector<ProfileRow> xva_profile(const GenericResult& r, const XvaCurv
     std::vector<ProfileRow> out;
     for (std::size_t e = 0; e + 1 < r.t.size(); ++e)
         out.push_back({r.t[e], r.t[e + 1], {w.cva[e] * s.epe[e], w.dva[e] * s.ene[e], w.borrow[e] * f.epe[e] - w.lend[e] * f.ene[e],
-                                            w.rec[e] * s.col_rec[e] - w.post[e] * s.col_post[e]},
+                                            w.rec[e] * s.col_rec[e] - w.post[e] * s.col_post[e],
+                                            s.im.empty() ? 0.0 : w.im_borrow[e] * s.im[e] - w.im_paid[e] * s.im_paid[e]},
                        one.borrow[e] * f.epe[e], one.lend[e] * f.ene[e]});
     return out;
 }
@@ -100,7 +101,7 @@ inline std::vector<BookShock> book_shocks(bool commodities = false) {
 struct StressRow {
     std::string scenario;
     double mtm = 0.0;
-    Va4 v{};
+    Vas v{};
 };
 // Níveis em cada cenário (a base é a rodada oficial). Rating e funding só reintegram os perfis. O salto no default do
 // cliente simula de novo, menos no netting set sem trade em dólar: ali nada muda. A commodity em reais salta com o dólar.
@@ -116,7 +117,7 @@ inline std::vector<StressRow> stress_set(const Snapshot& market, const RatedSet&
         const Snapshot s = shocked(market, k.shock);
         const GenericEngine e = set_engine(s, s.market, k.rating_down ? down : n.rating, dollar ? with_default_jump(n.set, k.shock) : n.set, cfg);
         const bool jump = k.shock.default_fx_pct != 0.0 && dollar;
-        out.push_back({k.shock.name, e.dump_path(0).mtm[0], k.shock.market() || jump || (k.rating_down && credit_dependent(n.set)) ? va4(e.run()) : va4(integrate(base.r, e.xva_curves()).total)});
+        out.push_back({k.shock.name, e.dump_path(0).mtm[0], k.shock.market() || jump || (k.rating_down && credit_dependent(n.set)) ? vas(e.run()) : vas(integrate(base.r, e.xva_curves()).total)});
     }
     return out;
 }

@@ -13,7 +13,7 @@ namespace xva_report {
 
 using namespace qf::xa::gmc;
 
-struct BumpRow {  // híbrido x fita x bump numa direção; [CVA, DVA, FVA, ColVA]
+struct BumpRow {  // híbrido x fita x bump numa direção; [CVA, DVA, FVA, ColVA, MVA]
     std::string name, unit;
     std::vector<double> hybrid, tape, bump;  // tape vazio se a fita não rodou
 };
@@ -40,9 +40,9 @@ struct Extra {
 namespace detail {
 using Grad = State GenericResult::*;
 using Vega = VolState GenericResult::*;
-inline constexpr const char* kKeys[] = {"dcva", "ddva", "dfva", "dcolva"};
-inline constexpr Grad kGrads[] = {&GenericResult::dcva, &GenericResult::ddva, &GenericResult::dfva, &GenericResult::dcolva};
-inline constexpr Vega kVegas[] = {&GenericResult::vcva, &GenericResult::vdva, &GenericResult::vfva, &GenericResult::vcolva};
+inline constexpr const char* kKeys[] = {"dcva", "ddva", "dfva", "dcolva", "dmva"};
+inline constexpr Grad kGrads[] = {&GenericResult::dcva, &GenericResult::ddva, &GenericResult::dfva, &GenericResult::dcolva, &GenericResult::dmva};
+inline constexpr Vega kVegas[] = {&GenericResult::vcva, &GenericResult::vdva, &GenericResult::vfva, &GenericResult::vcolva};  // o MVA não depende de vol
 
 inline std::vector<double> scaled(std::vector<double> v, double k) {
     for (double& x : v) x *= k;
@@ -104,6 +104,7 @@ inline void profiles(json::Writer& w, const GenericResult& r) {
         w.key("cva") = s.cva;
         w.key("dva") = s.dva;
         w.key("colva") = s.colva;
+        w.key("mva") = s.mva;
         w.key("epe") = s.epe;
         w.key("ene") = s.ene;
         w.key("pfe") = s.pfe;
@@ -115,9 +116,9 @@ inline void spread(json::Writer& w, const std::string& kind, const std::string& 
     w.key("kind") = kind;
     w.key("netting_set") = id;
     w.key("edges") = edges;
-    std::vector<double> m[4];
-    for (const auto& x : v) m[0].push_back(x.cva), m[1].push_back(x.dva), m[2].push_back(x.fva()), m[3].push_back(x.colva);
-    for (int k = 0; k < 4; ++k) w.key(kKeys[k]) = m[k];
+    std::vector<double> m[5];
+    for (const auto& x : v) m[0].push_back(x.cva), m[1].push_back(x.dva), m[2].push_back(x.fva()), m[3].push_back(x.colva), m[4].push_back(x.mva);
+    for (int k = 0; k < 5; ++k) w.key(kKeys[k]) = m[k];
 }
 inline void market_deltas(json::Writer& w, const GenericEngine& e, const GenericResult& h) {
     const auto& m = e.market();
@@ -133,7 +134,7 @@ inline void market_deltas(json::Writer& w, const GenericEngine& e, const Generic
             std::vector<double> t;
             for (std::size_t j = 0; j < e.active_buckets(); ++j) t.push_back(static_cast<double>(j) / 12.0);
             w.key("tenors") = t;  // início do balde mensal, em anos
-            for (int k = 0; k < 4; ++k) {
+            for (int k = 0; k < 5; ++k) {
                 auto d = scaled((h.*kGrads[k]).curve[c], 1e-4);
                 d.resize(e.active_buckets());
                 w.key(kKeys[k]) = d;
@@ -147,7 +148,7 @@ inline void market_deltas(json::Writer& w, const GenericEngine& e, const Generic
         auto o = w.object();
         w.key("name") = m.scalars[x].name;
         w.key("S0") = m.scalars[x].S0;
-        for (int k = 0; k < 4; ++k) w.key(kKeys[k]) = (h.*kGrads[k]).scalar[x] * m.scalars[x].S0 * 0.01;
+        for (int k = 0; k < 5; ++k) w.key(kKeys[k]) = (h.*kGrads[k]).scalar[x] * m.scalars[x].S0 * 0.01;
     }
 }
 inline void market_vegas(json::Writer& w, const GenericEngine& e, const GenericResult& h) {
@@ -162,10 +163,10 @@ inline void market_vegas(json::Writer& w, const GenericEngine& e, const GenericR
                 auto o = w.object();
                 w.key("curve_name") = m.curves[c].name;
                 w.key("factor") = m.curves[c].factor_name(k);
-                for (int q = 0; q < 4; ++q) {
+                for (int q = 0; q < 5; ++q) {
                     std::vector<double> d;
                     for (std::size_t j = 0; j < e.active_buckets(); ++j)
-                        d.push_back((h.*kVegas[q]).curve[c][k][j] * m.curves[c].vol[k][j] * 0.01);
+                        d.push_back(q == 4 ? 0.0 : (h.*kVegas[q]).curve[c][k][j] * m.curves[c].vol[k][j] * 0.01);
                     w.key(kKeys[q]) = d;
                 }
             }
@@ -177,7 +178,7 @@ inline void market_vegas(json::Writer& w, const GenericEngine& e, const GenericR
         auto o = w.object();
         w.key("name") = m.scalars[x].name;
         w.key("vol") = m.scalars[x].vol;
-        for (int q = 0; q < 4; ++q) w.key(kKeys[q]) = (h.*kVegas[q]).scalar[x] * m.scalars[x].vol * 0.01;
+        for (int q = 0; q < 5; ++q) w.key(kKeys[q]) = q == 4 ? 0.0 : (h.*kVegas[q]).scalar[x] * m.scalars[x].vol * 0.01;
     }
 }
 }  // namespace detail
@@ -209,6 +210,7 @@ inline void write_report(const std::string& path, const GenericEngine& e, const 
             w.key("fba") = h.fba;
             w.key("fva") = h.fva;
             w.key("colva") = h.colva;
+            w.key("mva") = h.mva;
             w.key("total") = h.total();
             if (!h.kva.sets.empty()) {
                 w.key("kva") = h.kva.total();

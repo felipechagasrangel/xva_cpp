@@ -17,6 +17,7 @@
 //       Funding   captação, aplicação e remuneração do colateral
 //       Exits     trades que saíram antes do vencimento
 //       Entries   trades novos
+//       Margin    o perfil de margem inicial de hoje no lugar do de ontem
 //       Other     o que sobrou: CSA, aditivos, fixings diferentes do previsto. Sem mudança, é zero
 //     XVA oficial de D
 //
@@ -143,15 +144,15 @@ struct Snapshot {
     std::map<std::string, double> pfe_limit;  // limite de PFE por netting set (cadastro de crédito)
 };
 
-using Va4 = std::array<double, 4>;  // CVA, DVA, FVA, ColVA
-inline constexpr std::array<const char*, 4> kVaNames{"cva", "dva", "fva", "colva"};
-inline Va4 va4(const XvaMeasures& m) { return {m.cva, m.dva, m.fva(), m.colva}; }
-inline Va4 va4(const GenericResult& r) { return {r.cva, r.dva, r.fva, r.colva}; }
-inline Va4 operator-(const Va4& a, const Va4& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3]}; }
-inline void add(Va4& a, const Va4& b, double k = 1.0) {
-    for (std::size_t m = 0; m < 4; ++m) a[m] += k * b[m];
+using Vas = std::array<double, 5>;  // CVA, DVA, FVA, ColVA, MVA
+inline constexpr std::array<const char*, 5> kVaNames{"cva", "dva", "fva", "colva", "mva"};
+inline Vas vas(const XvaMeasures& m) { return {m.cva, m.dva, m.fva(), m.colva, m.mva}; }
+inline Vas vas(const GenericResult& r) { return {r.cva, r.dva, r.fva, r.colva, r.mva}; }
+inline Vas operator-(const Vas& a, const Vas& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2], a[3] - b[3], a[4] - b[4]}; }
+inline void add(Vas& a, const Vas& b, double k = 1.0) {
+    for (std::size_t m = 0; m < a.size(); ++m) a[m] += k * b[m];
 }
-inline double total(const Va4& v) { return v[0] - v[1] + v[2] + v[3]; }  // a deduzir de V(0)
+inline double total(const Vas& v) { return v[0] - v[1] + v[2] + v[3] + v[4]; }  // a deduzir de V(0)
 
 // ---- passagem do tempo ------------------------------------------------------------
 // A curva daqui a n dias se os forwards se realizarem: o balde j passa a cobrir n dias do vizinho.
@@ -355,7 +356,7 @@ inline bool same_fixings(const GenericNettingSet& a, const GenericNettingSet& b)
 struct SetRun {
     GenericEngine engine;
     GenericResult r;
-    Va4 v{};
+    Vas v{};
 };
 // Os terceiros de um netting set: os que extinguem trades e os que só mexem no câmbio
 template <class Set, class F>
@@ -395,7 +396,7 @@ inline SetRun official_run(const Snapshot& s, const RatedSet& n, GenericConfig c
     GenericEngine e = set_engine(s, s.market, n.rating, n.set, std::move(cfg));
     GenericResult r = e.run(SensMode::Hybrid);
     if (apart) r.sets[0].pfe = std::move(pfe);
-    const Va4 v = va4(r);
+    const Vas v = vas(r);
     return {std::move(e), std::move(r), v};
 }
 
@@ -409,7 +410,7 @@ struct SensRow {
     std::string kind, factor;
     std::size_t bucket = 0;
     double tenor = 0.0;  // início do balde, em anos
-    Va4 value{};
+    Vas value{};
 };
 inline double sens_unit(const std::string& kind) { return kind == "spot" || kind == "spot_vol" ? 0.01 : 1e-4; }
 
@@ -424,11 +425,11 @@ inline std::map<std::string, StepCurve> reference_curves(const GenericNettingSet
 inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const GenericResult& r) {
     std::vector<SensRow> out;
     const auto& m = e.market();
-    const State* g[] = {&r.dcva, &r.ddva, &r.dfva, &r.dcolva};
-    const VolState* v[] = {&r.vcva, &r.vdva, &r.vfva, &r.vcolva};
+    const State* g[] = {&r.dcva, &r.ddva, &r.dfva, &r.dcolva, &r.dmva};
+    const VolState* v[] = {&r.vcva, &r.vdva, &r.vfva, &r.vcolva};  // o MVA não tem vega
     auto push = [&](const char* kind, const std::string& f, std::size_t b, double t, auto&& get) {
         SensRow o{kind, f, b, t, {}};
-        for (std::size_t q = 0; q < 4; ++q) o.value[q] = get(q);
+        for (std::size_t q = 0; q < o.value.size(); ++q) o.value[q] = get(q);
         if (std::any_of(o.value.begin(), o.value.end(), [](double x) { return x != 0.0; })) out.push_back(std::move(o));
     };
     const auto cmd = dollar_commodities(m);
@@ -447,7 +448,7 @@ inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const Gener
                 return sign * v * 1e-4;
             });
             for (std::size_t k = 0; !r.vcva.curve.empty() && k < m.curves[c].vol.size(); ++k)
-                push("curve_vol", m.curves[c].factor_name(k), j, t, [&](std::size_t q) { return v[q]->curve[c][k][j] * 1e-4; });
+                push("curve_vol", m.curves[c].factor_name(k), j, t, [&](std::size_t q) { return q < 4 ? v[q]->curve[c][k][j] * 1e-4 : 0.0; });
         }
     }
     for (std::size_t x = 0; x < m.scalars.size(); ++x) {
@@ -462,26 +463,26 @@ inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const Gener
         });
         if (!e.scalar_active(x)) continue;
         for (std::size_t b = 0; !r.vcva.curve.empty() && b < m.scalars[x].vol_steps(); ++b)
-            push("spot_vol", m.scalars[x].name, b, b ? m.scalars[x].vol_shape.edges[b - 1] : 0.0, [&](std::size_t q) { return v[q]->sigma[x][b] * 0.01; });
+            push("spot_vol", m.scalars[x].name, b, b ? m.scalars[x].vol_shape.edges[b - 1] : 0.0, [&](std::size_t q) { return q < 4 ? v[q]->sigma[x][b] * 0.01 : 0.0; });
     }
     const XvaCurves c0 = e.xva_curves();
     auto spread = [&](const char* kind, const std::string& f, const StepCurve& s, auto&& bump) {
         const auto rows = detail::profile_bumps(r, c0, s.values.size(), bump);
         for (std::size_t b = 0; b < rows.size(); ++b)
-            push(kind, f, b, b ? s.edges[b - 1] : 0.0, [&](std::size_t q) { return va4(rows[b])[q]; });
+            push(kind, f, b, b ? s.edges[b - 1] : 0.0, [&](std::size_t q) { return vas(rows[b])[q]; });
     };
     const std::string& id = e.netting_sets().front().id;
     if (credit_dependent(e.netting_sets().front())) {
         // O crédito também muda o valor do trade e a chance de ele ainda existir: refaz a rodada, com os mesmos cenários
         const GenericNettingSet& s0 = e.netting_sets().front();
-        const Va4 v0 = va4(r);
+        const Vas v0 = vas(r);
         auto credit = [&](const std::string& f, const StepCurve& s, auto&& bump) {
             for (std::size_t b = 0; b < s.values.size(); ++b) {
                 const double t = b ? s.edges[b - 1] : 0.0;
                 if (t >= r.t.back()) break;
                 GenericNettingSet up = s0;
                 bump(up, b);
-                const Va4 d = va4(e.with_sets({std::move(up)}).run()) - v0;
+                const Vas d = vas(e.with_sets({std::move(up)}).run()) - v0;
                 push("credit", f, b, t, [&](std::size_t q) { return d[q]; });
             }
         };
@@ -503,9 +504,9 @@ inline std::vector<SensRow> sensitivity_rows(const GenericEngine& e, const Gener
     return out;
 }
 
-enum class Effect { Time, Fixing, Delta, Vol, Pd, Rating, Own, Funding, Exits, Entries, Other };
+enum class Effect { Time, Fixing, Delta, Vol, Pd, Rating, Own, Funding, Exits, Entries, Margin, Other };
 inline const char* effect_name(Effect e) {
-    constexpr const char* n[] = {"time", "fixing", "delta", "vol", "pd", "rating", "own_credit", "funding", "exits", "entries", "other"};
+    constexpr const char* n[] = {"time", "fixing", "delta", "vol", "pd", "rating", "own_credit", "funding", "exits", "entries", "margin", "other"};
     return n[static_cast<std::size_t>(e)];
 }
 struct MoveRow {
@@ -585,7 +586,7 @@ inline std::vector<MoveRow> credit_moves(const Snapshot& prev, const RatedSet& p
 struct ExplainRow {
     Effect effect = Effect::Time;
     std::string factor;
-    Va4 actual{}, predicted{}, convexity{};
+    Vas actual{}, predicted{}, convexity{};
     bool hedgeable = false;  // tem previsto (e portanto slippage)
 };
 struct Event {
@@ -593,21 +594,21 @@ struct Event {
 };
 // Os arquivos do dia e os termos que saem deles. Zero = o netting set não existe naquela rodada
 struct DayFiles {
-    Va4 standard_prev{}, theta{}, market{}, pd{}, pos{}, standard{};
+    Vas standard_prev{}, theta{}, market{}, pd{}, pos{}, standard{};
     // sensibilidade de D-1 x (hoje - ontem já rolado para hoje): curvas de juros; câmbio, ativos e commodities (preço e curva
     // futura); vols; funding e colateral
-    Va4 hedge_dv01{}, hedge_spot{}, hedge_vega{}, hedge_funding{};
-    Va4 delta() const { return standard - standard_prev; }
-    Va4 explain_theta() const { return theta - standard_prev; }
-    Va4 explain_market() const { return market - theta; }
-    Va4 explain_pd() const { return pd - theta; }
-    Va4 explain_pos() const { return standard - pos; }
-    Va4 cross() const { return delta() - explain_theta() - explain_market() - explain_pd() - explain_pos(); }
-    Va4 slippage() const { return explain_market() - hedge_dv01 - hedge_spot; }  // hedges de D-1: DV01 e câmbio
+    Vas hedge_dv01{}, hedge_spot{}, hedge_vega{}, hedge_funding{};
+    Vas delta() const { return standard - standard_prev; }
+    Vas explain_theta() const { return theta - standard_prev; }
+    Vas explain_market() const { return market - theta; }
+    Vas explain_pd() const { return pd - theta; }
+    Vas explain_pos() const { return standard - pos; }
+    Vas cross() const { return delta() - explain_theta() - explain_market() - explain_pd() - explain_pos(); }
+    Vas slippage() const { return explain_market() - hedge_dv01 - hedge_spot; }  // hedges de D-1: DV01 e câmbio
 };
 struct SetExplain {
     std::string id;
-    Va4 previous{}, current{};
+    Vas previous{}, current{};
     DayFiles files;
     std::vector<ExplainRow> rows;
     std::vector<Event> events;
@@ -635,7 +636,7 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
     cfg.pfe = cfg.vega = false;
     using Key = std::tuple<std::string, std::string, std::size_t>;
     auto index = [](const std::vector<SensRow>& v) {
-        std::map<Key, Va4> m;
+        std::map<Key, Vas> m;
         for (const auto& s : v) m[{s.kind, s.factor, s.bucket}] = s.value;
         return m;
     };
@@ -651,6 +652,7 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
     auto aged = [&](const GenericMarket& fix, const OfficialFixings* official = nullptr) {
         GenericNettingSet s = p->set;
         s.trades.clear();
+        if (s.margin) s.margin = roll_margin(*s.margin, days);
         for (const auto& t : p->set.trades)
             if (auto a = age(t, days, fix, prev.market, official, cur.day)) s.trades.push_back(std::move(*a));
         return s;
@@ -664,8 +666,8 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
     for (const auto& t : p->set.trades)
         if (!find(book.trades, t.id)) o.events.push_back({"matured", t.id});
 
-    Va4 at = o.previous;
-    auto step = [&](Effect e, std::string f, const Va4& v) -> ExplainRow& {
+    Vas at = o.previous;
+    auto step = [&](Effect e, std::string f, const Vas& v) -> ExplainRow& {
         o.rows.push_back({e, std::move(f), v - at});
         at = v;
         return o.rows.back();
@@ -677,7 +679,7 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
         {
             const GenericEngine e = set_engine(prev, rolled, p->rating, before, cfg);
             const GenericResult r = e.run();
-            files.theta = va4(r);
+            files.theta = vas(r);
             step(Effect::Time, "", files.theta);
             // arquivo pd: curvas de default (a nossa também), rating e LGD de hoje, sobre o theta
             const std::string& rating = c ? c->rating : p->rating;
@@ -688,17 +690,17 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
                 GenericNettingSet s = before;
                 s.lgd = lgd;
                 ++o.runs;
-                files.pd = va4(set_engine(k, rolled, rating, std::move(s), cfg).run());
+                files.pd = vas(set_engine(k, rolled, rating, std::move(s), cfg).run());
             } else {
                 XvaCurves x = e.xva_curves();
                 x.hazard[0] = cur.hazard.at(rating), x.lgd[0] = lgd, x.own = cur.own;
-                files.pd = va4(integrate(r, x).total);
+                files.pd = vas(integrate(r, x).total);
             }
         }
 
         // previsto: sensibilidades de ontem x variação, pela mesma conta que se faz sobre o armazenamento
-        auto product = [](const std::map<Key, Va4>& s, const std::vector<MoveRow>& mv, Effect e, const std::string* f) {
-            Va4 v{};
+        auto product = [](const std::map<Key, Vas>& s, const std::vector<MoveRow>& mv, Effect e, const std::string* f) {
+            Vas v{};
             for (const auto& m : mv)
                 if (m.effect == e && (!f || m.factor == *f))
                     if (const auto it = s.find({m.kind, m.factor, m.bucket}); it != s.end()) add(v, it->second, m.move());
@@ -723,7 +725,7 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
                 for (std::size_t x = 0; x < level.scalars.size(); ++x) level.scalars[x].S0 = st.scalar[x];
                 with_fixings(aged(level));
             }
-            ExplainRow& r = step(Effect::Delta, f, va4(base->run(SensMode::None, &st)));
+            ExplainRow& r = step(Effect::Delta, f, vas(base->run(SensMode::None, &st)));
             r.hedgeable = true;
             r.predicted = product(i0, mkt_moves, Effect::Delta, &f);
             delta_rows.push_back(o.rows.size() - 1);
@@ -754,7 +756,7 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
         if (!same_fixings(at_spot, book)) {
             ++o.runs;
             with_fixings(book);
-            step(Effect::Fixing, "", va4(base->run(SensMode::None, &st)));
+            step(Effect::Fixing, "", vas(base->run(SensMode::None, &st)));
         }
 
         // Vol, e as sensibilidades no fim do movimento
@@ -769,7 +771,7 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
             add(r.convexity, r.predicted, -1.0);
             for (double& x : r.convexity) x *= 0.5;
         };
-        ExplainRow& vol = step(Effect::Vol, "", va4(end));
+        ExplainRow& vol = step(Effect::Vol, "", vas(end));
         vol.hedgeable = true;
         vol.predicted = product(i0, mkt_moves, Effect::Vol, nullptr);
         curved(vol, nullptr);
@@ -778,14 +780,14 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
         {  // arquivo market: o degrau da vol, com o funding de hoje
             XvaCurves x = moved.xva_curves();
             x.fund = cur.fund, x.col_rec = cur.col_rec, x.col_post = cur.col_post;
-            files.market = va4(integrate(end, x).total);
+            files.market = vas(integrate(end, x).total);
         }
 
         // Crédito e funding: só reintegra os perfis. Com extinguisher, o crédito refaz os perfis também
         XvaCurves x = moved.xva_curves();
         const auto cm = credit_moves(prev, *p, cur, c);
         auto spread = [&](Effect e, const std::string& f, const std::vector<MoveRow>& mv, const std::string* only) {
-            ExplainRow& r = step(e, f, va4(integrate(end, x).total));
+            ExplainRow& r = step(e, f, vas(integrate(end, x).total));
             r.hedgeable = true;
             r.predicted = product(i0, mv, e, only);
         };
@@ -823,10 +825,10 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
         o.events.push_back({"closed_set", ""});
         return o;
     }
-    auto value = [&](const GenericNettingSet& s) -> Va4 {
+    auto value = [&](const GenericNettingSet& s) -> Vas {
         if (s.trades.empty()) return {};
         ++o.runs;
-        return va4(set_engine(cur, cur.market, c->rating, s, cfg).run());
+        return vas(set_engine(cur, cur.market, c->rating, s, cfg).run());
     };
     GenericNettingSet s = book;
     s.lgd = c->set.lgd;
@@ -840,6 +842,10 @@ inline SetExplain explain_set(const Snapshot& prev, const RatedSet* p, const Set
     for (const auto& t : c->set.trades)
         if (!find(p->set.trades, t.id)) s.trades.push_back(t), o.events.push_back({"new", t.id});
     if (s.trades.size() != kept) step(Effect::Entries, "", value(s));
+    if (!same_margin(s.margin, c->set.margin)) {  // o perfil de hoje no lugar do de ontem. Nos arquivos, fica em pos
+        s.margin = c->set.margin;
+        step(Effect::Margin, "", value(s)), o.events.push_back({"margin", ""});
+    }
     if (!same_csa(p->set.csa, c->set.csa)) o.events.push_back({"csa", ""});
     step(Effect::Other, "", o.current);
     return o;

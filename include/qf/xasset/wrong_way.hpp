@@ -60,7 +60,7 @@ inline JumpLadder jump_ladder(const Snapshot& market, const RatedSet& n, const G
             continue;
         }
         GenericNettingSet s = n.set;
-        s.fx_jump = {fx, x};
+        s.fx_jump = {fx, x}, s.margin.reset();  // a escada é só do CVA e da perda
         const GenericResult r = set_engine(market, market.market, n.rating, std::move(s), cfg).run();
         o.rows.push_back({x, r.cva, default_loss(r, n.set.lgd), false});
         ++o.runs;

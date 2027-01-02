@@ -21,7 +21,7 @@ UNITS = {"curve": "bp", "future": "bp ao ano", "spot": "%", "credit": "bp", "own
 BETAS = ("ibov", "spx", "ibov_junto", "spx_junto")
 FIT = ("r2_ibov", "r2_spx", "r2_junto", "observacoes", "inicio", "fim")
 HEAD = ("tipo", "fator", *BETAS, *FIT, "origem")
-VA = ("cva", "dva", "fva", "colva")
+VA = ("cva", "dva", "fva", "colva", "mva")
 
 
 class BetaError(ValueError):
@@ -68,18 +68,18 @@ def read_betas(path):
 
 
 def factors(agg, rating):
-    """Sensibilidade paralela de um netting set: {(tipo, fator): [cva, dva, fva, colva]}. `agg` e o de xva_dashboards.aggregate."""
-    out = defaultdict(lambda: [0.0] * 4)
+    """Sensibilidade paralela de um netting set: {(tipo, fator): [cva, dva, fva, colva, mva]}. `agg` e o de xva_dashboards.aggregate."""
+    out = defaultdict(lambda: [0.0] * len(VA))
     for key, v in agg.items():
         kind, f, _ = key.split("|")
         t = out[kind, rating if kind == "credit" else f]
-        for i in range(4):
+        for i in range(len(VA)):
             t[i] += v[i]
     return out
 
 
 def exposure(agg, rating, betas):
-    """{'rows': [[tipo, fator, sens(4)]]}, so os fatores com risco, ou {'error': ...}. A tela multiplica pelos betas."""
+    """{'rows': [[tipo, fator, sens por medida]]}, so os fatores com risco, ou {'error': ...}. A tela multiplica pelos betas."""
     fs = {k: v for k, v in factors(agg, rating).items() if any(v)}
     missing = sorted("|".join(k) for k in fs if k not in betas)
     if missing:
@@ -88,12 +88,12 @@ def exposure(agg, rating, betas):
 
 
 def fall(rows, betas, pct=1.0):
-    """{coluna de beta: [cva, dva, fva, colva]}: quanto cada medida muda se o indice CAI pct%"""
-    return {b: [-pct * sum(betas[k, f][b] * v[i] for k, f, v in rows) for i in range(4)] for b in BETAS}
+    """{coluna de beta: [cva, dva, fva, colva, mva]}: quanto cada medida muda se o indice CAI pct%"""
+    return {b: [-pct * sum(betas[k, f][b] * v[i] for k, f, v in rows) for i in range(len(VA))] for b in BETAS}
 
 
 def total(v):
-    return v[0] - v[1] + v[2] + v[3]
+    return v[0] - v[1] + v[2] + v[3] + v[4]
 
 
 def for_page(betas):

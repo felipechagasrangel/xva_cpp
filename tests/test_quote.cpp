@@ -18,9 +18,9 @@ static std::string fmt(const char* f, double a, double b = 0.0) {
     std::snprintf(s, sizeof s, f, a, b);
     return s;
 }
-static bool near4(const Va4& a, const Va4& b, double tol) {
+static bool near4(const Vas& a, const Vas& b, double tol) {
     double d = 0.0, m = 1.0;
-    for (std::size_t k = 0; k < 4; ++k) d = std::max(d, std::fabs(a[k] - b[k])), m = std::max(m, std::fabs(a[k]));
+    for (std::size_t k = 0; k < a.size(); ++k) d = std::max(d, std::fabs(a[k] - b[k])), m = std::max(m, std::fabs(a[k]));
     return d <= tol * m;
 }
 
@@ -71,7 +71,7 @@ int main() {
         n.set.id = "N";
         n.rating = "A";
         const Quote k = price_quote(s, n, {fresh}, cfg, {});
-        check(near4(k.incremental(), k.alone, 0.0) && k.pfe_alone == k.pfe_after && k.before == Va4{}, "cliente novo: incremental = isolado");
+        check(near4(k.incremental(), k.alone, 0.0) && k.pfe_alone == k.pfe_after && k.before == Vas{}, "cliente novo: incremental = isolado");
     }
     {  // netting: o espelho de um trade existente quase zera, e o par (novo, espelho) nao muda nada
         const QuoteTrade mirror{fixed_vs_cdi("Q2", "DI", 0.145, T, 2e7, false), "Pre x CDI", 2e7, T};
@@ -91,7 +91,7 @@ int main() {
         double tiny = 0.0, over = -1e300;
         bool dollars = false;
         for (std::size_t k = 0; k < sets.size(); ++k) {
-            const Va4 v = price_quote(s, sets[k], {ndf(1e-3)}, cfg, {}).incremental();
+            const Vas v = price_quote(s, sets[k], {ndf(1e-3)}, cfg, {}).incremental();
             for (double y : v) tiny = std::max(tiny, std::fabs(y));
             for (const auto& t : sets[k].set.trades)
                 for (const auto& f : t.flows) dollars = dollars || f.scalar == "USDBRL";
@@ -108,7 +108,7 @@ int main() {
             RatedSet n = sets[free];
             if (!x.shock.rating.empty()) n.rating = x.shock.rating;
             n.set = with_default_jump(n.set, x.shock);
-            const Va4 full = price_quote(z, n, {fresh}, cfg, {}).incremental();
+            const Vas full = price_quote(z, n, {fresh}, cfg, {}).incremental();
             for (std::size_t m = 0; m < 4; ++m) worst = std::max(worst, std::fabs(full[m] - x.incremental[m]) / std::max(1.0, std::fabs(full[m])));
         }
         check(worst < 1e-8, fmt("cenarios = recotacao com o choque aplicado (dif. %.1e)", worst));

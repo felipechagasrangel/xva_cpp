@@ -62,7 +62,7 @@ O pior rating da escala não tem degrau abaixo e fica onde está. Por isso algun
 
 Quanto capital cada netting set consome e quanto custa carregá-lo até o vencimento (KVA). Os campos de custo e de capital/RWA mudam os números na hora.
 
-- O KVA aparece **ao lado** do XVA total, e nunca dentro dele.
+- O KVA aparece **ao lado** do XVA total, e nunca dentro dele. A Visão geral mostra o KVA junto dos outros VAs e o "Total com KVA", com o custo e o capital/RWA digitados aqui. O "Total a deduzir do MtM" continua sem ele, e inclui o [MVA](../conceitos/mva.md).
 - "KVA CVA" já tem a diversificação entre todas as contrapartes, mesmo com uma carteira só na tela. "Se sozinho" é sem ela.
 - "Exposição por" diz se foi SA-CCR simplificado ou só EPE. Um aviso embaixo diz o motivo de cada EPE.
 

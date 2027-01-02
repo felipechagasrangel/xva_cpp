@@ -19,6 +19,7 @@
 #include "qf/threads.hpp"
 #include "qf/xasset/gmc/capital.hpp"
 #include "qf/xasset/gmc/engine_tape.hpp"
+#include "qf/xasset/gmc/initial_margin.hpp"
 
 namespace qf::xa::gmc {
 
@@ -38,6 +39,13 @@ inline GenericEngine::GenericEngine(GenericMarket mkt, std::vector<GenericNettin
     compile_calls();
     compile_exercise();
     compile_weights();
+    margin_curve_.assign(mkt_.curves.size(), false), margin_scalar_.assign(mkt_.scalars.size(), false);
+    for (const auto& s : book_) {
+        validate_margin(s, mkt_);
+        if (!s.margin) continue;
+        for (std::size_t c : detail::margin_curves(*s.margin, mkt_)) margin_curve_[c] = true;
+        if (!s.margin->pair.empty()) margin_scalar_[mkt_.scalar(s.margin->pair)] = true;
+    }
     compile_seconds_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 
@@ -354,6 +362,7 @@ inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode,
             std::nth_element(b, b + q, b + cfg_.n_paths);
             o.pfe.push_back(b[q]);
         }
+        if (book_[s].margin) margin_profile(*book_[s].margin, mkt_, s0, t_, o, &book_[s]);
         r.sets.push_back(std::move(o));
     }
     const bool port = cfg_.funding == FundingScope::Portfolio;
@@ -368,12 +377,12 @@ inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode,
     }
     const XvaIntegral x = integrate(r, xva_curves());
     for (std::size_t s = 0; s < S; ++s)
-        r.sets[s].cva = x.sets[s].cva, r.sets[s].dva = x.sets[s].dva, r.sets[s].colva = x.sets[s].colva;
+        r.sets[s].cva = x.sets[s].cva, r.sets[s].dva = x.sets[s].dva, r.sets[s].colva = x.sets[s].colva, r.sets[s].mva = x.sets[s].mva;
     for (std::size_t u = 0; u < r.funding.size(); ++u) {
         auto& f = r.funding[u];
         f.fca = x.funding[u].fca, f.fba = x.funding[u].fba, f.fva = x.funding[u].fva();
     }
-    r.cva = x.total.cva, r.dva = x.total.dva, r.colva = x.total.colva;
+    r.cva = x.total.cva, r.dva = x.total.dva, r.colva = x.total.colva, r.mva = x.total.mva;
     r.fca = x.total.fca, r.fba = x.total.fba, r.fva = x.total.fva();
     r.kva = kva(r, book_, mkt_, s0, xva_curves(), cfg_.capital);
     auto se = [&](double s1, double s2) {
@@ -405,6 +414,7 @@ inline void GenericEngine::finish(GenericResult& r, const Acc& a, SensMode mode,
                 }
         }
     }
+    if (mode != SensMode::None) r.dmva = zero_state(), margin_gradient(r, book_, mkt_, s0, xva_weights(r.t, xva_curves()), r.dmva);
     for (std::size_t m = 0; m < kMeasures; ++m) {
         *ses[m] = se(a.m1[m], a.m2[m]);
         if (mode == SensMode::Hybrid) *grads[m] = from_nodes(G, a.X, m, s0, 1.0 / n);

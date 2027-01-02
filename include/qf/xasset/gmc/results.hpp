@@ -16,7 +16,8 @@ struct NettingSetResult {
     std::vector<double> epe, ene;            // E[D max(E,0)], E[D max(-E,0)] por data (com CSA)
     std::vector<double> col_rec, col_post;   // sum_g E[D max(C_g,0)], sum_g E[D max(-C_g,0)]
     std::vector<double> pfe;           // quantil de max(V - C, 0), nas datas mensais
-    double cva = 0.0, dva = 0.0, colva = 0.0;
+    std::vector<double> im, im_paid;   // margem inicial: média de E[D IM] e de E[D IM x remuneração] em cada período. Vazios: sem IM
+    double cva = 0.0, dva = 0.0, colva = 0.0, mva = 0.0;
     double bcva() const { return cva - dva; }
 };
 struct FundingResult {
@@ -69,9 +70,10 @@ struct KvaResult {
 
 struct GenericResult {
     double cva = 0.0, dva = 0.0, fca = 0.0, fba = 0.0, fva = 0.0, colva = 0.0;
+    double mva = 0.0;  // custo de financiar a margem inicial. Sem erro padrão: não é simulado
     double cva_se = 0.0, dva_se = 0.0, fva_se = 0.0, colva_se = 0.0;
     double bcva() const { return cva - dva; }
-    double total() const { return cva - dva + fca - fba + colva; }  // a deduzir de V(0)
+    double total() const { return cva - dva + fca - fba + colva + mva; }  // a deduzir de V(0)
     KvaResult kva;  // fora de total(): é custo econômico, e não ajuste contábil do preço
     double total_with_kva() const { return total() + kva.total(); }
     std::vector<double> t;       // datas de exposição (a última posição é o fim do último intervalo)
@@ -80,6 +82,7 @@ struct GenericResult {
     std::vector<FundingResult> funding;
     VolState vcva, vdva, vfva, vcolva;  // d/d vol absoluta (só com GenericConfig::vega e sensibilidades)
     State dcva, ddva, dfva, dcolva;  // gradientes (vazios em SensMode::None)
+    State dmva;                      // só desconto e câmbio, com o perfil de margem parado. A vega é zero
     double seconds = 0.0;
     unsigned threads = 1;
     std::size_t tape_peak_nodes = 0, tape_bytes = 0;  // maior fita de uma thread; soma das fitas
@@ -101,6 +104,7 @@ struct XvaCurves {
 // Peso de cada data em cada medida. O MESMO vetor pondera os caminhos (adjoint) e os perfis.
 struct XvaWeights {
     std::vector<double> cva, dva, rec, post;  // [data][netting set]
+    std::vector<double> im_borrow, im_paid;   // idem, sempre com Q_C Q_B: a margem volta quando um dos dois quebra
     std::vector<double> borrow, lend;         // [data][conjunto de funding]
 };
 inline XvaWeights xva_weights(const std::vector<double>& t, const XvaCurves& c) {
@@ -118,6 +122,8 @@ inline XvaWeights xva_weights(const std::vector<double>& t, const XvaCurves& c) 
             w.dva.push_back(c.own.lgd * (qb - qb1) * wc);
             w.rec.push_back(c.col_rec.at(t[e]) * dt * wc * wb);
             w.post.push_back(c.col_post.at(t[e]) * dt * wc * wb);
+            w.im_borrow.push_back(sb * wc * wb);
+            w.im_paid.push_back(dt * wc * wb);
             if (c.scope == FundingScope::NettingSet) {
                 w.borrow.push_back(sb * wc * wb);
                 w.lend.push_back(sl * wc * wb);
@@ -132,17 +138,17 @@ inline XvaWeights xva_weights(const std::vector<double>& t, const XvaCurves& c) 
 }
 
 struct XvaMeasures {
-    double cva = 0.0, dva = 0.0, fca = 0.0, fba = 0.0, colva = 0.0;
+    double cva = 0.0, dva = 0.0, fca = 0.0, fba = 0.0, colva = 0.0, mva = 0.0;
     double fva() const { return fca - fba; }
     double bcva() const { return cva - dva; }
-    double total() const { return cva - dva + fca - fba + colva; }
+    double total() const { return cva - dva + fca - fba + colva + mva; }
     XvaMeasures& operator+=(const XvaMeasures& o) {
-        cva += o.cva, dva += o.dva, fca += o.fca, fba += o.fba, colva += o.colva;
+        cva += o.cva, dva += o.dva, fca += o.fca, fba += o.fba, colva += o.colva, mva += o.mva;
         return *this;
     }
 };
 inline XvaMeasures operator-(const XvaMeasures& a, const XvaMeasures& b) {
-    return {a.cva - b.cva, a.dva - b.dva, a.fca - b.fca, a.fba - b.fba, a.colva - b.colva};
+    return {a.cva - b.cva, a.dva - b.dva, a.fca - b.fca, a.fba - b.fba, a.colva - b.colva, a.mva - b.mva};
 }
 struct XvaIntegral {
     XvaMeasures total;
@@ -164,6 +170,7 @@ inline XvaIntegral integrate(const GenericResult& r, const XvaCurves& c) {
             o.sets[n].cva += w.cva[e * N + n] * p.epe[e];
             o.sets[n].dva += w.dva[e * N + n] * p.ene[e];
             o.sets[n].colva += w.rec[e * N + n] * p.col_rec[e] - w.post[e * N + n] * p.col_post[e];
+            if (!p.im.empty()) o.sets[n].mva += w.im_borrow[e * N + n] * p.im[e] - w.im_paid[e * N + n] * p.im_paid[e];
         }
         for (std::size_t u = 0; u < U; ++u) {
             o.funding[u].fca += w.borrow[e * U + u] * r.funding[u].epe[e];

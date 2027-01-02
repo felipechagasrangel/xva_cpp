@@ -123,7 +123,7 @@ int main() try {
         far.threshold_own = 1e13;
         Csa never = csa(Client);
         never.threshold_cpty = kNeverPosts;
-        const Va4 a = run(never).v;
+        const Vas a = run(never).v;
         double d = 0.0;
         for (int m = 0; m < 4; ++m) d = std::max(d, std::fabs(a[m] - none.v[m]));
         check(run(far).v == client.v, "o valor que marca quem nao entrega nao entra na conta");
@@ -140,7 +140,7 @@ int main() try {
         // sem saldo informado, o motor supoe que o colateral de hoje ja cobre o MtM de hoje
         RatedSet zero = set(shut);
         zero.set.balance = 0.0;
-        const Va4 z = official_run(s, zero, cfg).v, y = run(shut).v;
+        const Vas z = official_run(s, zero, cfg).v, y = run(shut).v;
         check(std::fabs(z[0] - none.v[0]) < 1e-6 && std::fabs(z[1] - none.v[1]) < 1e-6 && y[0] < 0.9 * none.v[0], "saldo de hoje: zero e sem novas chamadas = sem CSA; sem informar, ja comeca coberto");
         check(rises && grew > 100, "MTA: a entrega usa o do cliente e a devolucao usa o nosso, mesmo no unilateral");
     }
@@ -168,8 +168,8 @@ int main() try {
                 for (std::size_t c = 0; c < hs[m]->curve.size(); ++c) tape = std::max(tape, gap(hs[m]->curve[c], fs[m]->curve[c]) / big);
             }
             if (mta == 0.0) {  // com MTA o bump salta: a conferencia dele esta em test_generic_mc
-                auto at = [&](double k) { Snapshot z = s; z.market.scalars[x].S0 *= 1.0 + k; return va4(set_engine(z, z.market, n.rating, n.set, q).run()); };
-                const Va4 d = at(1e-5) - at(-1e-5);
+                auto at = [&](double k) { Snapshot z = s; z.market.scalars[x].S0 *= 1.0 + k; return vas(set_engine(z, z.market, n.rating, n.set, q).run()); };
+                const Vas d = at(1e-5) - at(-1e-5);
                 for (int m = 0; m < 4; ++m) bump = std::max(bump, std::fabs(d[m] / (2e-5 * s.market.scalars[x].S0) / hs[m]->scalar[x] - 1.0));
             }
             check(tape < 1e-9 && bump < 2e-3, std::string(who == Client ? "so o cliente" : "so nos") + (mta > 0.0 ? ", com MTA" : ", sem MTA") + fmt(": delta hibrido = fita (%.0e)", tape) + (mta > 0.0 ? "" : fmt(" = bump (%.0e)", bump)));
@@ -212,7 +212,7 @@ int main() try {
         RatedSet all = old;
         all.set.trades.push_back(add.trade);
         const Quote q = price_quote(s, old, {add}, cfg, standard_shocks(s, "BBB"));
-        const Va4 a = official_run(s, all, cfg).v, b = official_run(s, old, cfg).v;
+        const Vas a = official_run(s, all, cfg).v, b = official_run(s, old, cfg).v;
         bool ok = q.after == a && q.before == b;
         for (const auto& k : q.scenarios) for (double v : k.incremental) ok = ok && std::isfinite(v);
         check(ok, "cotacao em netting set unilateral: antes e depois = rodadas oficiais, e todos os cenarios saem");
@@ -226,7 +226,7 @@ int main() try {
         const auto &p = a.books[0].sets[0], &c = b.books[0].sets[0];
         const SetRun ra = official_run(a, p, cfg), rb = official_run(b, c, cfg);
         const SetExplain x = explain_set(a, &p, &ra, b, &c, &rb, market_moves(a, b), cfg);
-        Va4 sum = x.previous;
+        Vas sum = x.previous;
         for (const auto& r : x.rows) add(sum, r.actual);
         double left = 0.0;
         for (int m = 0; m < 4; ++m) left = std::max(left, std::fabs(sum[m] - x.current[m]));
@@ -343,8 +343,8 @@ int main() try {
             const RatedSet n = days ? set(often(days)) : mixed;
             const SetRun r = official_run(s, n, q);
             const std::size_t fx = s.market.scalar("USDBRL");
-            auto at = [&](double k) { Snapshot z = s; z.market.scalars[fx].S0 *= 1.0 + k; return va4(set_engine(z, z.market, n.rating, n.set, q).run()); };
-            const Va4 up = at(1e-6), dn = at(-1e-6);
+            auto at = [&](double k) { Snapshot z = s; z.market.scalars[fx].S0 *= 1.0 + k; return vas(set_engine(z, z.market, n.rating, n.set, q).run()); };
+            const Vas up = at(1e-6), dn = at(-1e-6);
             for (const auto& g : sensitivity_rows(r.engine, r.r))
                 if (g.kind == "spot" && g.factor == "USDBRL")
                     for (int m = 0; m < 3; ++m) { const double b = (up[m] - dn[m]) / 2e-4; worst = std::max(worst, std::fabs(g.value[m] - b) / (std::fabs(b) + 1e-3 * r.v[0])); }

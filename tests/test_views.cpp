@@ -82,7 +82,7 @@ static int run(const std::string& data) {
     bool order = true, limits = true;
     for (const auto& n : s.books[0].sets) {
         const SetRun base = official_run(s, n, cfg);
-        Va4 sum{};
+        Vas sum{};
         double t = 0.0;
         for (const auto& p : xva_profile(base.r, base.engine.xva_curves())) {
             order &= p.t0 == t && p.t1 > p.t0, t = p.t1;

@@ -232,6 +232,15 @@ struct GenericTrade {
     std::optional<CreditReference> reference;
 };
 
+// Margem inicial que NÓS postamos, segregada. Degraus: cada valor vale da sua data até a seguinte, e o último, até o fim da
+// carteira. t em anos; a primeira data é hoje ou antes. Ver initial_margin.hpp
+struct InitialMargin {
+    std::vector<double> t, amount;
+    std::vector<double> remuneration;  // o que ela rende a nós, como spread ao ano sobre a curva livre de risco
+    std::string pair;                  // câmbio da moeda de `amount` (vazio: a do cálculo)
+    bool operator==(const InitialMargin&) const = default;
+};
+
 struct GenericNettingSet {
     std::string id;
     std::vector<GenericTrade> trades;
@@ -241,6 +250,7 @@ struct GenericNettingSet {
     double lgd = 0.6;
     FxJump fx_jump;                 // no default da contraparte. Vale para todos os trades, com ou sem extinguisher
     std::vector<Extinguisher> references;  // terceiros que mexem no câmbio sem extinguir nada aqui: o "antes" de uma cotação
+    std::optional<InitialMargin> margin;   // sem valor: não há margem inicial, e o MVA é zero
 };
 
 // Cada período de cada perna vira um trade sozinho: f(trade, indexador, pagamento, amortização). A soma deles é o

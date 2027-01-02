@@ -43,7 +43,8 @@ Cada degrau troca **um** grupo de dados de ontem pelo de hoje. A diferença entr
 | 7 | `funding` | Captação, aplicação e remuneração do colateral | não |
 | 8 | `exits` | Trades encerrados antes do vencimento | se houver |
 | 9 | `entries` | Trades novos | se houver |
-| 10 | `other` | O que falta para o número oficial: CSA, aditivos, CDI ou SOFR diferentes da curva | não |
+| 10 | `margin` | O perfil da [margem inicial](../conceitos/mva.md) de hoje, se não é o de ontem andado um dia. Só o MVA muda | não |
+| 11 | `other` | O que falta para o número oficial: CSA, aditivos, CDI ou SOFR diferentes da curva | não |
 
 Quatro decisões importam aqui:
 
@@ -89,7 +90,7 @@ delta +70,3 = theta −2,8 + market +81,1 + pd +0,1 + pos −8,1 + cross −0,0.
 |---|---|
 | Curvas, câmbio, ativos, vols, correlações, FTP, remuneração do colateral | `market` |
 | Curvas de PD dos clientes, dos terceiros (extinguisher) e a nossa; rating; LGD | `pd` |
-| Trades novos e encerrados, aditivos, CSA | `pos` |
+| Trades novos e encerrados, aditivos, CSA, margem inicial | `pos` |
 | Passagem do tempo, rolagem da curva, fluxos pagos e vencimentos | `theta` |
 | Fixing oficial diferente do fechamento | `market` |
 
@@ -103,8 +104,8 @@ delta +70,3 = theta −2,8 + market +81,1 + pd +0,1 + pos −8,1 + cross −0,0.
 
 | Termo | Na escada |
 |---|---|
-| `explain_pos` | `exits` + `entries` + `other`, exatamente |
-| `explain_market` | `delta` + `fixing` + `vol`, exatamente em CVA e DVA; em FVA e ColVA, mais o `funding`, que a escada mede depois do crédito. O `delta` da escada é só curvas e ativos; o da mesa é a variação total |
+| `explain_pos` | `exits` + `entries` + `margin` + `other`, exatamente |
+| `explain_market` | `delta` + `fixing` + `vol`, exatamente em CVA e DVA; em FVA, ColVA e MVA, mais o `funding`, que a escada mede depois do crédito. O `delta` da escada é só curvas e ativos; o da mesa é a variação total |
 | `explain_pd` | perto de `pd` + `rating` + `own_credit` |
 | `explain_theta` | `time`, exatamente |
 | `cross` | o que a ordem da escada espalha pelos degraus de crédito e funding |
@@ -198,7 +199,7 @@ Uma pasta por tabela e por data, um arquivo por carteira. Várias máquinas grav
 | `measures` | netting set, medida | valor, erro padrão |
 | `netting_sets` | netting set | rating, LGD, CDS de 5 anos, MtM, trades, termos do CSA |
 | `positions` | trade | produto, notional, prazo |
-| `sensitivities` | netting set, fator, balde | CVA, DVA, FVA, ColVA |
+| `sensitivities` | netting set, fator, balde | CVA, DVA, FVA, ColVA, MVA |
 | `exposure` | netting set, data futura | EPE, ENE, PFE |
 | `market` | fator, balde | nível do dia (parte `mercado`), inclusive os fixings oficiais (`kind = fixing`) |
 | `moves` | fator, balde | ontem (rolado), hoje, variação |
@@ -206,7 +207,7 @@ Uma pasta por tabela e por data, um arquivo por carteira. Várias máquinas grav
 | `explain_files` | netting set, medida | standard de D-1, market, pd, pos, standard de D0, os hedges de D-1 (DV01, ativos, vols, funding) e theta |
 | `events` | evento | trade novo, encerrado, vencido, rating, CSA |
 | `cashflows` | trade, pagamento | indexador, data, valor esperado, valor presente, amortização |
-| `xva_profile` | netting set, período | CVA, DVA, FVA e ColVA que nascem no período |
+| `xva_profile` | netting set, período | CVA, DVA, FVA, ColVA e MVA que nascem no período |
 | `stress` | netting set, cenário | MtM e VAs com o choque aplicado |
 | `default_jumps` | netting set, salto do dólar | CVA e perda se o cliente quebrar hoje; `official` marca o salto da rodada |
 | `capital` | netting set | EAD e capital de hoje, KVA de contraparte e de CVA, método e motivo ([KVA](../conceitos/kva.md#8-nas-telas)) |
@@ -233,6 +234,8 @@ Para histórico longo, há um [banco SQLite](banco_sqlite.md) carregado a partir
 Antes de gerar os dashboards a partir dos CSVs, `xva_dashboards.py` (ou, no banco, a carga) refaz duas contas só com os arquivos e para com erro se não baterem: XVA de D-1 mais efeitos igual ao XVA de D, e previsto igual a sensibilidades vezes variações. Nas quatro tabelas novas confere mais duas somas: fluxos = MtM e XVA por período = XVA. O que cada uma mostra está em [visoes_carteira.md](visoes_carteira.md).
 
 As rodadas com `runs.schema = 1` são de antes dessas quatro tabelas. Continuam válidas, só que sem as visões novas. A `funding_profile` ([FVA para outras curvas de FTP](fva_por_ftp.md)) existe a partir de `runs.schema = 3`.
+
+**MVA** (`runs.schema = 9`). Antes dele, a rodada não tem linha nem coluna de MVA, e as telas a mostram sem MVA. No dia da mudança, o explain do MVA parte do valor de D-1 que ele mesmo refez, porque o gravado não existe.
 
 **PFE em simulação própria** (`runs.schema = 4`). Com `Snapshot::pfe` preenchido, a rodada oficial faz uma segunda simulação, sem sensibilidades, com a vol histórica. Ela só alimenta a coluna `pfe` e o uso de limite. VAs, sensibilidades e explain não mudam. No demo, a "história" são as vols do primeiro dia, paradas. Custo medido: a rodada oficial fica 50% mais cara em CPU, cerca de 10% do total com explain, fluxos e estresse. As colunas `va_vols` e `pfe_vols` ficam vazias nas rodadas antigas. A `explain_files` existe a partir de `runs.schema = 5`, a `default_jumps`, de `runs.schema = 7`, e a `capital`, de `runs.schema = 8`.
 

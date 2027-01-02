@@ -8,9 +8,10 @@ erro e nao gera o arquivo. Abas:
     Precos         valor do netting set por cenario e data
     Descontos      fator de desconto por cenario e data
     Sobrevivencia  probabilidade de sobrevivencia e de default, do cliente e nossa
-    Conta          EPE, ENE e a parcela de CVA, DVA, FVA e ColVA de cada data
+    Conta          EPE, ENE e a parcela de CVA, DVA, FVA, ColVA e MVA de cada data
     Resultado      o XVA pela planilha contra o oficial
     Colateral      saldo do CSA por cenario e data, quando ha CSA
+    Margem         a margem inicial postada em cada periodo, quando ha
     Fluxos         cada pagamento futuro, em valor esperado e presente. A soma e o MtM, a primeira coluna de Precos
     Dados          curvas, LGD, CSA, trades, commodities e fixings ja conhecidos: as entradas que a conta usa
 Em todas as abas com datas, a mesma coluna e a mesma data. Ver docs/arquitetura/memoria_de_calculo.md.
@@ -33,7 +34,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FIRST = 5  # primeira linha de cenario nas matrizes
 FILES = ("currencies", "commodities", "fixings", "smile")
 CHANGED = "Mercado, trades ou codigo mudaram desde a noite (ou a noite usou --currencies, --commodities, --fixings ou --smile): arquivo nao gerado"
-TOTAL = (("cva", 1), ("dva", -1), ("fva", 1), ("colva", 1))
+TOTAL = (("cva", 1), ("dva", -1), ("fva", 1), ("colva", 1), ("mva", 1))
 
 
 def integral(c, t):
@@ -79,6 +80,10 @@ def build(m, official, trades=(), flows=()):
         data += [[], [(f"CSA {g['name']} (aba {name})", "label")], ["Threshold do cliente", (g["threshold_cpty"], "in_money")], ["Threshold nosso", (g["threshold_own"], "in_money")],
                  ["MTA do cliente", (g["mta_cpty"], "in_money")], ["MTA nosso", (g["mta_own"], "in_money")], ["MPOR (dias úteis)", (g["mpor_days"], "int")],
                  ["Colateral recebido pode ser reusado", "sim" if g["reuse"] else "não"]]
+    if im := m.get("margin"):
+        data += [[], [(f"Margem inicial que postamos, em {im['currency']}. Cada valor vale até a linha seguinte, e o último até o fim", "label")],
+                 [("De (anos)", "head_r"), (f"Margem ({im['currency']})", "head_r"), ("Remuneração sobre a curva livre de risco (ao ano)", "head_r")]]
+        data += [[(x, "in_num"), (a, "in_money"), (r, "in_rate")] for x, a, r in zip(im["t"], im["amount"], im["paid"])]
     if m.get("currencies"):
         data += [[], [("Moedas sem curva própria: de onde veio a taxa", "label")],
                  [("Par", "head"), ("Origem da taxa", "head"), ("Último termo (anos)", "head_r"), ("Último fluxo (anos)", "head_r"), ("Spot", "head_r"), ("Taxa média até lá", "head_r")]]
@@ -172,6 +177,9 @@ def build(m, official, trades=(), flows=()):
         both = lambda op, sg: lambda e, c: sg + f"SUMPRODUCT({D(c)}*(" + "+".join(f"({ref(x, c)}{op}0)*{ref(x, c)}" for x in names) + f"))/{count}"
         add("rec", "Colateral recebido = média[D x max(C, 0)]", prof["rec"], "money", both(">", ""))
         add("post", "Colateral entregue = média[D x max(-C, 0)]", prof["post"], "money", both("<", "-"))
+    if im := m.get("margin"):
+        add("im", "Margem inicial postada, média do período, em valor de hoje", im["today"], "link_money", lambda e, c: f"Margem!{c}5")
+        add("im_paid", "Parte dela que volta como remuneração, ao ano", im["today_paid"], "link_money", lambda e, c: f"Margem!{c}6")
     ct.extend([[], [("Crédito e taxas", "label")]])
     for key, label, k, off in (("sc", "Sobrevivência do cliente, no início", "hazard", 0), ("pc", "Default do cliente no período", "hazard", 2),
                                ("sb", "Sobrevivência nossa, no início", "own_hazard", 0), ("pb", "Default nosso no período", "own_hazard", 2)):
@@ -198,6 +206,9 @@ def build(m, official, trades=(), flows=()):
         add("colva", "ColVA = (recebido x spread - entregue x spread) x sobrevivências x prazo",
             [(P("rec", e) * P("col_rec", e) - P("post", e) * P("col_post", e)) * w(e) for e in range(E)], "money",
             lambda e, c: f"({R('rec', c)}*{R('col_rec', c)}-{R('post', c)}*{R('col_post', c)})*{wf(c)}")
+    if m.get("margin"):
+        add("mva", "MVA = (margem inicial x captação - remuneração) x sobrevivências x prazo", [(P("im", e) * P("borrow", e) - P("im_paid", e)) * w(e) for e in range(E)], "money",
+            lambda e, c: f"({R('im', c)}*{R('borrow', c)}-{R('im_paid', c)})*{wf(c)}")
 
     # ---- Resultado
     rs = [[("Resultado: " + who, "title")], [("Soma dos períodos da aba Conta contra o valor oficial gravado na noite. Tolerância de R$ 0,01.", "note")], [],
@@ -211,14 +222,17 @@ def build(m, official, trades=(), flows=()):
         rs.append([(label, "label"), (v, "result", f), (off, "money", foff) if foff else (off, "in_money"), (round(v - off, 4) + 0.0, "money", f"ROUND(B{r}-C{r},4)"),
                    (check(v - off), "ok", f'IF(ABS(D{r})<0.01,"confere","DIFERENTE")'), (se, "in_money") if se is not None else None])
 
-    for key in ("fca", "fba", "fva", "cva", "dva", "colva"):
+    for key in ("fca", "fba", "fva", "cva", "dva", "colva", "mva"):
+        if key not in official:  # rodada anterior ao MVA
+            continue
         off, se = official[key]
         if key in pos_of:
             result(key.upper().replace("COLVA", "ColVA"), key, math.fsum(P(key, e) for e in range(E)), f"SUM(Conta!{cols[0]}{pos_of[key]}:{cols[-1]}{pos_of[key]})", off, None, se)
         else:
-            result("ColVA (sem CSA)", key, 0.0, "0", off, None, se)
-    tot = lambda c: "+".join(f"{c}{line[k]}" if s > 0 else f"-{c}{line[k]}" for k, s in TOTAL).replace("+-", "-")
-    result("XVA = CVA - DVA + FVA + ColVA", "total", sum(s * got[k] for k, s in TOTAL), tot("B"), sum(s * official[k][0] for k, s in TOTAL), tot("C"), None)
+            result("ColVA (sem CSA)" if key == "colva" else "MVA (sem margem inicial)", key, 0.0, "0", off, None, se)
+    parts = [(k, s) for k, s in TOTAL if k in official]
+    tot = lambda c: "+".join(f"{c}{line[k]}" if s > 0 else f"-{c}{line[k]}" for k, s in parts).replace("+-", "-")
+    result("XVA = CVA - DVA + FVA + ColVA" + " + MVA" * ("mva" in official), "total", sum(s * got[k] for k, s in parts), tot("B"), sum(s * official[k][0] for k, s in parts), tot("C"), None)
 
     wide = {"widths": [62, 15], "freeze": "B6"}
     sheets = [matrix("Precos", "Preços", "Valor do netting set em cada cenário e data, em R$ da própria data, antes do colateral. Positivo: o cliente nos deve.", m["value"], "in_money"),
@@ -227,6 +241,10 @@ def build(m, official, trades=(), flows=()):
               {"name": "Resultado", "rows": rs, "widths": [34, 20, 20, 18, 14, 32], "freeze": "A5"}]
     for name, g in zip(names, m["csa"]):
         sheets.append(matrix(name, "Colateral", "Saldo do CSA em cada cenário e data, em R$ da própria data. Positivo: recebemos. Já com threshold, MTA e atraso do MPOR.", g["balance"], "in_money"))
+    if im := m.get("margin"):
+        sheets.append({"name": "Margem", "widths": [62, 15], "freeze": "B5", "rows": [
+            [("Margem inicial postada: " + who, "title")], [(f"Média de cada período, em reais de hoje: o perfil em {im['currency']} da aba Dados x fator de desconto" + ("" if im["currency"] == "BRL" else " da moeda x câmbio de hoje") + ". Vem do cálculo.", "note")], [], head,
+            [("Margem postada (R$)", "")] + [(x, "in_money") for x in im["today"]], [("Margem x remuneração ao ano (R$)", "")] + [(x, "in_money") for x in im["today_paid"]]]})
     if flows:
         sheets.append(cash(who, flows, m["value"][0][0]))
     sheets.append({"name": "Dados", "rows": data, "widths": [44, 24, 18, 14, 14, 14, 14, 14, 20, 20, 26]})

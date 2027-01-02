@@ -54,7 +54,7 @@ inline Comparison compare(const std::string& result, const std::string& referenc
     std::map<std::string, bool> calculated;  // níveis que esta rodada calculou
     for (const Row& r : a.rows) ours[key(r)] = &r, calculated[r.text("nivel")] = true;
     std::size_t skipped = 0;
-    static const std::vector<std::string> levels{"trade", "perna", "netting_set", "carteira", "total"}, measures{"mtm", "cva", "dva", "fca", "fba", "fva", "colva"};
+    static const std::vector<std::string> levels{"trade", "perna", "netting_set", "carteira", "total"}, measures{"mtm", "cva", "dva", "fca", "fba", "fva", "colva", "mva"};
     std::map<std::string, bool> covered;  // nível e medida que a referência traz
     for (const Row& r : b.rows)
         issues.guard(b.file, r.line, [&] {

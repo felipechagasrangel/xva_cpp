@@ -1,4 +1,4 @@
-// Lê a pasta de uma carteira, confere e calcula MtM, CVA, DVA, FVA, ColVA, EPE, ENE e PFE.
+// Lê a pasta de uma carteira, confere e calcula MtM, CVA, DVA, FVA, ColVA, MVA, EPE, ENE e PFE.
 // Formato da pasta: docs/integracao/formato_da_carteira.md
 //
 //   calcular_carteira data/carteira_exemplo --validar             só confere os arquivos
@@ -59,11 +59,11 @@ int main(int argc, char** argv) {
         if (!mtm) run_sets(c, sens, only, r, [](const std::string& id) { std::fprintf(stderr, "  %s\n", id.c_str()); });
         write_result(r, out, !mtm, sens);
         if (!mtm) {
-            std::printf("\n%-14s %-14s %16s %14s %14s %14s %14s\n", "nivel", "id", "mtm", "cva", "dva", "fva", "colva");
+            std::printf("\n%-14s %-14s %16s %14s %14s %14s %14s %14s\n", "nivel", "id", "mtm", "cva", "dva", "fva", "colva", "mva");
             for (std::size_t k = 0; k < r.rows.size(); ++k) {
                 const auto& x = r.rows[k];
                 if (x.measure != "mtm" || x.level == "trade" || x.level == "perna") continue;
-                std::printf("%-14s %-14s %16.0f %14.0f %14.0f %14.0f %14.0f\n", x.level.c_str(), x.id.c_str(), x.value, r.rows[k + 1].value, r.rows[k + 2].value, r.rows[k + 3].value, r.rows[k + 4].value);
+                std::printf("%-14s %-14s %16.0f %14.0f %14.0f %14.0f %14.0f %14.0f\n", x.level.c_str(), x.id.c_str(), x.value, r.rows[k + 1].value, r.rows[k + 2].value, r.rows[k + 3].value, r.rows[k + 4].value, r.rows[k + 5].value);
             }
         }
         std::printf("\nGravado em %s (%.1f s)\n", out.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());

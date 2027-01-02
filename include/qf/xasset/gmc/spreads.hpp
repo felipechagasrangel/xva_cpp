@@ -67,20 +67,20 @@ inline std::vector<std::vector<double>> factor_vega(const VolState& vega, const 
 }
 
 struct BumpResult {
-    double dcva = 0.0, ddva = 0.0, dfva = 0.0, dcolva = 0.0;
+    double dcva = 0.0, ddva = 0.0, dfva = 0.0, dcolva = 0.0, dmva = 0.0;
 };
 // Diferença central na direção `dir`, com as mesmas sementes: [XVA(s + e dir) - XVA(s - e dir)] / 2e
 inline BumpResult bump(const GenericEngine& e, const State& dir, double eps) {
     const State s = e.state(), up = axpy(s, eps, dir), dn = axpy(s, -eps, dir);
     const GenericResult a = e.run(SensMode::None, &up), b = e.run(SensMode::None, &dn);
     const double k = 0.5 / eps;
-    return {(a.cva - b.cva) * k, (a.dva - b.dva) * k, (a.fva - b.fva) * k, (a.colva - b.colva) * k};
+    return {(a.cva - b.cva) * k, (a.dva - b.dva) * k, (a.fva - b.fva) * k, (a.colva - b.colva) * k, (a.mva - b.mva) * k};
 }
 // O mesmo, na direção `dir` das vols (absolutas). Recompila o motor dos dois lados.
 inline BumpResult bump_vol(const GenericEngine& e, const VolState& dir, double eps) {
     const GenericResult a = e.with_vols(dir, eps).run(), b = e.with_vols(dir, -eps).run();
     const double k = 0.5 / eps;
-    return {(a.cva - b.cva) * k, (a.dva - b.dva) * k, (a.fva - b.fva) * k, (a.colva - b.colva) * k};
+    return {(a.cva - b.cva) * k, (a.dva - b.dva) * k, (a.fva - b.fva) * k, (a.colva - b.colva) * k, (a.mva - b.mva) * k};
 }
 
 }  // namespace qf::xa::gmc

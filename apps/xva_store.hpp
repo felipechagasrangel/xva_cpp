@@ -142,7 +142,7 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
     const std::string& d = s.date;
     Table me(root, "measures", d, b.id, "netting_set,measure,value,std_error");
     Table ns(root, "netting_sets", d, b.id, "netting_set,rating,lgd,cds_bp,mtm,n_trades,csa,threshold,mta,mpor_days");
-    Table se(root, "sensitivities", d, b.id, "netting_set,kind,factor,bucket,tenor,cva,dva,fva,colva");
+    Table se(root, "sensitivities", d, b.id, "netting_set,kind,factor,bucket,tenor,cva,dva,fva,colva,mva");
     Table ex(root, "exposure", d, b.id, "netting_set,t,epe,ene,pfe");
     for (std::size_t n = 0; b.book && n < b.book->sets.size(); ++n) {
         const RatedSet& q = b.book->sets[n];
@@ -151,12 +151,13 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         me.row(id, "cva", r.r.cva, r.r.cva_se), me.row(id, "dva", r.r.dva, r.r.dva_se);
         me.row(id, "fca", r.r.fca, std::nan("")), me.row(id, "fba", r.r.fba, std::nan(""));
         me.row(id, "fva", r.r.fva, r.r.fva_se), me.row(id, "colva", r.r.colva, r.r.colva_se);
+        me.row(id, "mva", r.r.mva, std::nan(""));
         const StepCurve& h = s.hazard.at(q.rating);
         const qf::xa::Csa c = q.set.csa.value_or(qf::xa::Csa{});
         ns.row(id, q.rating, q.set.lgd, 1e4 * q.set.lgd * h.integral(5.0) / 5.0, r.engine.dump_path(0).mtm[0], q.set.trades.size(),
                q.set.csa ? 1 : 0, c.threshold_cpty, c.mta_cpty, q.set.csa ? c.mpor_days : 0);
         for (const auto& x : sensitivity_rows(r.engine, r.r))
-            se.row(id, x.kind, x.factor, x.bucket, x.tenor, x.value[0], x.value[1], x.value[2], x.value[3]);
+            se.row(id, x.kind, x.factor, x.bucket, x.tenor, x.value[0], x.value[1], x.value[2], x.value[3], x.value[4]);
         const auto& p = r.r.sets[0];
         for (std::size_t e = 0; e < p.epe.size(); ++e) ex.row(id, r.r.t[e], p.epe[e], p.ene[e], p.pfe[e]);
     }
@@ -165,9 +166,9 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
     for (const auto& p : b.positions) po.row(p.set, p.trade, p.product, p.notional, p.maturity);
     po.save();
     Table cf(root, "cashflows", d, b.id, "netting_set,trade_id,item,indexer,days,pay_date,projected,pv,amort");
-    Table pr(root, "xva_profile", d, b.id, "netting_set,t0,t1,cva,dva,fva,colva");
+    Table pr(root, "xva_profile", d, b.id, "netting_set,t0,t1,cva,dva,fva,colva,mva");
     Table fp(root, "funding_profile", d, b.id, "netting_set,t0,t1,need,excess");
-    Table st(root, "stress", d, b.id, "netting_set,scenario,mtm,cva,dva,fva,colva");
+    Table st(root, "stress", d, b.id, "netting_set,scenario,mtm,cva,dva,fva,colva,mva");
     Table ju(root, "default_jumps", d, b.id, "netting_set,jump,cva,loss,official");
     Table ca(root, "capital", d, b.id, "netting_set,method,why,ead,k_ccr,k_cva,ccr,cva,cva_alone");
     Table li(root, "limits", d, b.id, "netting_set,pfe_limit");
@@ -188,8 +189,8 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
             const bool all = amort[f.trade] == 0.0 && last[f.trade] == k;
             cf.row(id, f.trade, k, f.indexer, f.days, pay_date(d, f.days), f.projected, f.pv, all ? notional.at(f.trade) : f.amort);
         }
-        for (const auto& p : b.views[n].profile) pr.row(id, p.t0, p.t1, p.v[0], p.v[1], p.v[2], p.v[3]), fp.row(id, p.t0, p.t1, p.need, p.excess);
-        for (const auto& x : b.views[n].stress) st.row(id, x.scenario, x.mtm, x.v[0], x.v[1], x.v[2], x.v[3]);
+        for (const auto& p : b.views[n].profile) pr.row(id, p.t0, p.t1, p.v[0], p.v[1], p.v[2], p.v[3], p.v[4]), fp.row(id, p.t0, p.t1, p.need, p.excess);
+        for (const auto& x : b.views[n].stress) st.row(id, x.scenario, x.mtm, x.v[0], x.v[1], x.v[2], x.v[3], x.v[4]);
         for (const auto& x : b.views[n].jumps) ju.row(id, x.size, x.cva, x.loss, x.official ? 1 : 0);
         if (const CapitalRow& q = b.views[n].capital; !q.set.empty()) {
             std::string why = q.why;
@@ -207,10 +208,10 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         for (const auto& x : b.explain) {
             extra += x.runs;
             const DayFiles& f = x.files;
-            for (std::size_t m = 0; m < 4; ++m)
+            for (std::size_t m = 0; m < kVaNames.size(); ++m)
                 fi.row(x.id, kVaNames[m], f.standard_prev[m], f.market[m], f.pd[m], f.pos[m], f.standard[m], f.hedge_dv01[m], f.hedge_spot[m], f.hedge_vega[m], f.hedge_funding[m], f.theta[m]);
             for (std::size_t k = 0; k < x.rows.size(); ++k)
-                for (std::size_t m = 0; m < 4; ++m) {
+                for (std::size_t m = 0; m < kVaNames.size(); ++m) {
                     const auto& r = x.rows[k];
                     const double none = std::nan("");
                     const bool second = r.effect == Effect::Delta || r.effect == Effect::Vol;
@@ -226,7 +227,7 @@ inline void write_book(const std::string& root, const Snapshot& s, const std::st
         mv.save();
     }
     Table ru(root, "runs", d, b.id, "schema,previous_date,n_paths,seed,grid,pfe_quantile,mta_smooth,seconds_official,seconds_explain,explain_runs,va_vols,pfe_vols");
-    ru.row(8, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
+    ru.row(9, previous_date, cfg.n_paths, cfg.seed, qf::xa::gmc::grid_name(cfg.grid), cfg.pfe_quantile,
            cfg.mta_smooth, b.seconds_official, b.seconds_explain, extra, s.market.vol_source, s.pfe ? s.pfe->vol_source : s.market.vol_source);
     ru.save();
 }

@@ -176,7 +176,7 @@ inline Distribution distribution(std::vector<double> x, bool antithetic) {
 
 struct ShockResult {
     Shock shock;
-    Va4 incremental{};
+    Vas incremental{};
 };
 // Segundos de cada parte. VAs e gregas saem da mesma passada; o que separa os dois é o tempo da mesma simulação sem
 // gregas, medido nos cenários de estresse que a refazem. Sem nenhum desses cenários, `split` é falso e os dois ficam em `va`.
@@ -189,8 +189,8 @@ struct QuoteTiming {
 };
 struct Quote {
     QuoteTiming timing;
-    Va4 before{}, after{}, alone{};
-    Va4 incremental() const { return after - before; }
+    Vas before{}, after{}, alone{};
+    Vas incremental() const { return after - before; }
     double mtm_before = 0.0, mtm_new = 0.0;
     double bp_value = 0.0;  // valor de 1 bp ao ano sobre os notionais dos novos, descontado e sem risco de crédito
     Distribution fva;       // do FVA incremental, por cenário
@@ -217,6 +217,8 @@ struct QuotedSets {
 };
 inline QuotedSets quoted_sets(RatedSet set, const std::vector<QuoteTrade>& trades) {
     if (trades.empty()) throw std::invalid_argument("cotacao: sem trades novos");
+    // Só se conhece o perfil de margem da carteira de hoje, e não o que os trades novos fariam com ele: o MVA fica fora
+    set.set.margin.reset();
     // O salto do câmbio no default de um terceiro vale para a carteira antes e depois: sem isso, o risco que ele traz
     // aos trades antigos cairia na conta dos novos
     for (const auto& q : trades)
@@ -258,11 +260,11 @@ inline Stress stress_scenarios(const Snapshot& market, const RatedSet& set, cons
         const std::string& rating = k.rating.empty() ? set.rating : k.rating;
         auto value = [&](const RatedSet& n, const GenericResult& r) {
             const GenericEngine e = set_engine(s, s.market, rating, with_joint(with_default_jump(n.set, k), k), plain);
-            if (!(k.market() || (k.joint && has_reference(n.set)) || k.default_fx_pct != 0.0 || (!k.rating.empty() && credit_dependent(n.set)))) return va4(integrate(r, e.xva_curves()).total);
+            if (!(k.market() || (k.joint && has_reference(n.set)) || k.default_fx_pct != 0.0 || (!k.rating.empty() && credit_dependent(n.set)))) return vas(integrate(r, e.xva_curves()).total);
             ++o.runs;
-            return va4(e.run());
+            return vas(e.run());
         };
-        Va4 v = value(with, a);
+        Vas v = value(with, a);
         if (b) v = v - value(set, *b);
         o.scenarios.push_back({k, v});
         const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -364,7 +366,7 @@ inline Quote price_quote(const Snapshot& market, RatedSet existing_set, const st
     if (existing) {
         lap();
         const GenericResult r = alone.run();
-        o.alone = va4(r);
+        o.alone = vas(r);
         o.timing.va += lap();
         if (with_pfe.pfe) o.pfe_alone = curve(&r, pfe);
         else if (cfg.pfe) o.pfe_alone = pfe_profile(market, only, cfg), o.pfe_alone.resize(o.t.size(), 0.0);

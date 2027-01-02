@@ -117,6 +117,7 @@ static int run(int argc, char** argv) {
     }
     // No demo, "carregar o mercado e os trades daquela noite" é sortear os dias até chegar nela. No trabalho, leia o arquivo.
     sample::DailyBooks world({5, 4, 3, 4}, seed, files);
+    world.add_initial_margin();
     Snapshot s = world.now();
     while (s.date < date) s = world.next();
     if (s.date != date) throw std::invalid_argument("sem rodada em " + date);
@@ -146,8 +147,14 @@ static int run(int argc, char** argv) {
             curve("hazard", a.curves.hazard[0]), curve("own_hazard", a.curves.own.hazard);
             curve("borrow", a.curves.fund.borrow), curve("lend", a.curves.fund.lend);
             curve("col_rec", a.curves.col_rec), curve("col_post", a.curves.col_post);
-            std::printf(",\"result\":{\"cva\":%.15g,\"dva\":%.15g,\"fca\":%.15g,\"fba\":%.15g,\"fva\":%.15g,\"colva\":%.15g}", a.r.cva, a.r.dva, a.r.fca,
-                        a.r.fba, a.r.fva, a.r.colva);
+            std::printf(",\"result\":{\"cva\":%.15g,\"dva\":%.15g,\"fca\":%.15g,\"fba\":%.15g,\"fva\":%.15g,\"colva\":%.15g,\"mva\":%.15g}", a.r.cva, a.r.dva, a.r.fca,
+                        a.r.fba, a.r.fva, a.r.colva, a.r.mva);
+            if (n.set.margin) {  // o perfil, e a média de cada período já em reais de hoje, com a parte remunerada
+                const InitialMargin q = normalized(*n.set.margin);
+                std::printf(",\"margin\":{\"currency\":%s,\"t\":", text(q.pair.empty() ? "BRL" : q.pair.substr(0, 3)).c_str()), list(q.t);
+                std::printf(",\"amount\":"), list(q.amount), std::printf(",\"paid\":"), list(q.remuneration);
+                std::printf(",\"today\":"), list(a.r.sets[0].im), std::printf(",\"today_paid\":"), list(a.r.sets[0].im_paid), std::printf("}");
+            }
             std::printf(",\n\"discount\":"), matrix(a.discount), std::printf(",\n\"value\":"), matrix(a.value), std::printf(",\n\"csa\":[");
             for (std::size_t g = 0; g < a.groups.size(); ++g) {
                 const auto& c = a.groups[g].second;

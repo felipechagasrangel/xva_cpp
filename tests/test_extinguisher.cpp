@@ -208,7 +208,7 @@ static int run() {
         State up = e.state(), dn = up;
         const double eps = 1e-5 * fx;
         up.scalar[X] += eps, dn.scalar[X] -= eps;
-        const Va4 a = va4(e.run(SensMode::None, &up)), b = va4(e.run(SensMode::None, &dn));
+        const Vas a = vas(e.run(SensMode::None, &up)), b = vas(e.run(SensMode::None, &dn));
         double w = 0.0;
         for (std::size_t q = 0; q < 4; ++q) w = std::max(w, std::fabs((a[q] - b[q]) / (2 * eps) - gh[q]->scalar[X]) / (1.0 + std::fabs(h.dcva.scalar[X])));
         check(d < 1e-11 * size && v < 1e-11 * vs && w < 1e-5, std::string(margin ? "com" : "sem") + " CSA: " + fmt("delta hibrido = fita (%.0e), vega (%.0e), = bump (%.0e)", d / size, v / vs, w));
@@ -317,7 +317,7 @@ static int run() {
         const VolState *wh[] = {&h.vcva, &h.vdva, &h.vfva}, *wt[] = {&t.vcva, &t.vdva, &t.vfva};
         State hi = e.state(), lo = hi;
         hi.scalar[X] *= 1 + 1e-6, lo.scalar[X] *= 1 - 1e-6;
-        const Va4 a = va4(e.run(SensMode::None, &hi)), b = va4(e.run(SensMode::None, &lo));
+        const Vas a = vas(e.run(SensMode::None, &hi)), b = vas(e.run(SensMode::None, &lo));
         for (int q = 0; q < 4; ++q) {
             const double g = gt[q]->scalar[X];
             d = std::max(d, std::fabs(gh[q]->scalar[X] - g) / (1.0 + std::fabs(g)));
@@ -351,9 +351,9 @@ static int run() {
         RatedSet q = s;
         q.set.trades.clear();
         for (const auto& t : s.set.trades) q.set.trades.push_back(*age(t, b.day - a.day, k.market, a.market));
-        const Va4 pd_run = official_run(k, q, cfg).v;
+        const Vas pd_run = official_run(k, q, cfg).v;
         check(std::fabs(total(e.files.pd) - total(pd_run)) < 1e-8 && std::fabs(total(e.files.explain_pd())) > 0.0, "arquivo pd com extinguisher = rodada cheia com o credito de hoje");
-        Va4 sum = e.previous;
+        Vas sum = e.previous;
         double other_ = 0.0, pd = 0.0, pred = 0.0;
         for (const auto& r : e.rows) {
             add(sum, r.actual);

@@ -209,6 +209,12 @@ target_link_libraries(tests_kva PRIVATE aadmc)
 xva_apply_flags(tests_kva)
 add_test(NAME kva COMMAND tests_kva)
 
+# MVA: custo da margem inicial postada (docs/conceitos/mva.md)
+add_executable(tests_mva tests/test_mva.cpp)
+target_link_libraries(tests_mva PRIVATE aadmc)
+xva_apply_flags(tests_mva)
+add_test(NAME mva COMMAND tests_mva)
+
 # Perda no default do cliente e salto do dolar (docs/conceitos/salto_cambio_default.md, secao 8)
 add_executable(tests_wrong_way tests/test_wrong_way.cpp)
 target_link_libraries(tests_wrong_way PRIVATE aadmc)

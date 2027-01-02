@@ -155,7 +155,9 @@ r.total_with_kva();     // r.total() não muda
 
 **Carteira, aba Capital.** KVA, capital e RWA de hoje, por netting set e no tempo. O capital de CVA é calculado com **todas as contrapartes de todas as carteiras juntas**, e cada netting set recebe a sua parte. A coluna "se sozinho" mostra quanto seria sem essa diversificação.
 
-**Cotação, tela do trader.** KVA antes, depois e incremental. Aqui o capital de CVA supõe que o cliente é o único do banco, porque a cotação não simula os outros. Por isso ele sai **maior** que na aba Capital: use como teto. O Sales não vê o KVA, e a aprovação do FVA não mudou.
+A Visão geral mostra o KVA na fileira dos VAs, fora do "Total a deduzir do MtM", e ao lado o "Total com KVA".
+
+**Cotação, tela do trader.** KVA incremental e "Total com KVA" na fileira dos VAs. O quadro Custo do capital abre o antes e o depois. Aqui o capital de CVA supõe que o cliente é o único do banco, porque a cotação não simula os outros. Por isso ele sai **maior** que na aba Capital: use como teto. O Sales não vê o KVA, e a aprovação do FVA não mudou.
 
 **Custo e capital/RWA** são campos da tela (10% e 8% de início). O KVA é proporcional aos dois, então muda na hora, sem recalcular. Nada disso é gravado.
 

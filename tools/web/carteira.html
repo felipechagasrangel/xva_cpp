@@ -14,12 +14,13 @@
 "use strict";
 /*LIB*/
 const DATA = /*DATA*/null;
-const M=[["cva","CVA","--s1"],["dva","DVA","--s2"],["fva","FVA","--s3"],["colva","ColVA","--s4"]],D=DATA.dates;
+const M=[["cva","CVA","--s1"],["dva","DVA","--s2"],["fva","FVA","--s3"],["colva","ColVA","--s4"],["mva","MVA","--s5"]],D=DATA.dates;
 const state={date:D.at(-1),book:DATA.books[0],measure:"total",ns:"*",tab:"geral",dv:"band",custo:CAPITAL_BASE[0],cap:CAPITAL_BASE[1]};
 const fromHash=()=>{for(const kv of location.hash.slice(1).split("&")){const[k,v]=kv.split("=").map(decodeURIComponent);if(k in state&&v)state[k]=v;}};fromHash();
 const save=()=>history.replaceState(null,"","#"+Object.entries(state).map(kv=>kv.map(encodeURIComponent).join("=")).join("&"));
-const tot=v=>v.cva-v.dva+v.fva+v.colva,mv=v=>state.measure==="total"?tot(v):v[state.measure];
-const sv4=a=>state.measure==="total"?a[0]-a[1]+a[2]+a[3]:a[M.findIndex(q=>q[0]===state.measure)];
+// rodada gravada antes do MVA: v.mva não existe. O total dela não o tem, e a tela diz isso em vez de mostrar zero
+const tot=v=>v.cva-v.dva+v.fva+v.colva+(v.mva||0),mv=v=>state.measure==="total"?tot(v):v[state.measure]||0,hasMva=a=>a.some(s=>s.v.mva!=null),shown=a=>state.measure!=="mva"||hasMva(a),MV=a=>M.filter(q=>q[0]!=="mva"||hasMva(a));
+const all5=a=>a[0]-a[1]+a[2]+a[3]+(a[4]||0),sv5=a=>state.measure==="total"?all5(a):a[M.findIndex(q=>q[0]===state.measure)]||0;
 const mName=()=>state.measure==="total"?"Total":M.find(q=>q[0]===state.measure)[1],color=()=>state.measure==="total"?css("--ink2"):css(M.find(q=>q[0]===state.measure)[2]);
 const inBook=()=>state.book==="*"?DATA.books:[state.book],sets=(d=state.date)=>inBook().flatMap(b=>(DATA.data[d]||{})[b]||[]),chosen=(d)=>sets(d).filter(s=>state.ns==="*"||s.id===state.ns);
 const sum=(a,f)=>a.reduce((x,y)=>x+f(y),0),prev=()=>D[D.indexOf(state.date)-1];
@@ -29,22 +30,30 @@ const delta=(x)=>{const e=el("span",{class:x>0?"up":x<0?"down":""},signed(x));re
 const bookName=()=>state.book==="*"?"Todas as carteiras":state.book;
 const tile=(l,v,d,h)=>el("div",{class:"tile"+(h?" hero":"")},el("div",{class:"l"},l),el("div",{class:"v"},v),el("div",{class:"d"},...[].concat(d||"")));
 
+// KVA na Visão geral: na fileira dos VAs. O total a deduzir não o inclui; "Total com KVA" soma os dois. Usa o custo e o capital/RWA digitados na aba Capital
+function kvaNow(){
+  const typed=capitalScale(state.custo,state.cap),[cost,ratio]=typed?[state.custo,state.cap]:CAPITAL_BASE,z=typed||capitalScale(...CAPITAL_BASE),ok=a=>a.filter(s=>s.cap&&s.cap[0]!=="none");
+  return{cost,ratio,ok,of:s=>ok([s]).length?z.kva*(s.cap[5]+s.cap[6]):null,sum:a=>sum(ok(a),s=>z.kva*(s.cap[5]+s.cap[6]))};
+}
 function geral(){
-  const now=chosen(),p=prev(),old=p?chosen(p):null,V=(a,k)=>sum(a,s=>s.v[k]),T=a=>sum(a,s=>tot(s.v)),d=(f)=>old?["contra "+dm(p)+": ",delta(f(now)-f(old))]:"primeira data";
+  const now=chosen(),p=prev(),old=p?chosen(p):null,V=(a,k)=>sum(a,s=>s.v[k]||0),T=a=>sum(a,s=>tot(s.v)),d=(f)=>old?["contra "+dm(p)+": ",delta(f(now)-f(old))]:"primeira data",im=hasMva(now),imNew=im&&old&&!hasMva(old);
   const ids=[...new Set([...sets(),...(p?sets(p):[])].map(s=>s.id))].sort(),by=(a,id)=>a&&a.find(s=>s.id===id),chg=ids.map(id=>{const a=by(sets(),id),b=by(p?sets(p):[],id);return(a?mv(a.v):0)-(b?mv(b.v):0);});
+  const K=kvaNow(),has=K.ok(sets()).length>0,was=old&&K.ok(old).length>0,lost=a=>a.filter(s=>!K.ok([s]).length).map(s=>s.id),out=lost(now),gone=was?lost(old):[],dk=f=>!old||was?d(f):"sem KVA gravado em "+dm(p);
   const total=sum(sets(),s=>mv(s.v));
   const cols=[{name:"Rating",plain:1,get:r=>r.s?r.s.rating:null},{name:"CDS 5a (bp)",plain:1,get:r=>r.s?nf(0).format(r.s.cds):null},{name:"CSA",plain:1,get:r=>r.s?(r.s.csa?`TH ${compact(r.s.csa[0])}, MTA ${compact(r.s.csa[1])}`:"sem"):null},{name:"Trades",plain:1,get:r=>r.s?String(r.s.trades.length):String(sum(sets(),s=>s.trades.length))},
-    {name:"MtM",plain:1,get:r=>r.s?r.s.mtm:sum(sets(),s=>s.mtm)},...M.map(q=>({name:q[1],get:r=>r.s?r.s.v[q[0]]:sum(sets(),s=>s.v[q[0]])})),{name:"Total",get:r=>r.s?tot(r.s.v):T(sets())},{name:"Δ dia ("+mName()+")",get:r=>!p?null:r.s?chg[ids.indexOf(r.s.id)]:sum(chg,x=>x)}];
+    {name:"MtM",plain:1,get:r=>r.s?r.s.mtm:sum(sets(),s=>s.mtm)},...M.map(q=>({name:q[1],get:r=>r.s?r.s.v[q[0]]:q[0]==="mva"&&!hasMva(sets())?null:V(sets(),q[0])})),{name:"Total",get:r=>r.s?tot(r.s.v):T(sets())},...(has?[{name:"KVA",get:r=>r.s?K.of(r.s):K.sum(sets())}]:[]),{name:"Δ dia ("+mName()+")",get:r=>!p?null:r.s?chg[ids.indexOf(r.s.id)]:sum(chg,x=>x)}];
   const rows=[...sets()].sort((a,b)=>Math.abs(mv(b.v))-Math.abs(mv(a.v))).map(s=>({name:s.id,s,pick:()=>{state.ns=state.ns===s.id?"*":s.id;draw();}}));rows.push({name:"Carteira",total:true});
-  return[el("div",{class:"tiles"},tile("Total a deduzir do MtM",compact(T(now)),d(T),true),...M.map(q=>tile((q[0]==="dva"?"− ":"")+q[1],compact((q[0]==="dva"?-1:1)*V(now,q[0])),d(a=>(q[0]==="dva"?-1:1)*V(a,q[0])))),tile("MtM sem ajustes",compact(sum(now,s=>s.mtm)),old?"contra "+dm(p)+": "+signed(sum(now,s=>s.mtm)-sum(old,s=>s.mtm)):"")),
+  return[el("div",{class:"tiles"},tile("Total a deduzir do MtM",compact(T(now)),d(T),true),...M.map(q=>q[0]==="mva"&&!im?tile("MVA","–","rodada gravada antes do MVA"):tile((q[0]==="dva"?"− ":"")+q[1],compact((q[0]==="dva"?-1:1)*V(now,q[0])),q[0]==="mva"&&imNew?"sem MVA gravado em "+dm(p):d(a=>(q[0]==="dva"?-1:1)*V(a,q[0])))),...(has?[tile("KVA",K.ok(now).length?compact(K.sum(now)):"–",dk(K.sum)),tile("Total com KVA",compact(T(now)+K.sum(now)),dk(a=>T(a)+K.sum(a)))]:[]),tile("MtM sem ajustes",compact(sum(now,s=>s.mtm)),old?"contra "+dm(p)+": "+signed(sum(now,s=>s.mtm)-sum(old,s=>s.mtm)):"")),
+    im?el("p",{class:"sub"},"O MVA é o custo de financiar a margem inicial que postamos, informada por fora do cálculo. Ela ainda não reduz o CVA, e as sensibilidades não incluem a mudança da própria margem."+(imNew?` A variação do total contra ${dm(p)} inclui a entrada do MVA.`:"")):null,
+    has?el("p",{class:"sub"},`O KVA fica fora do total a deduzir: é custo econômico, e não ajuste contábil. Custo de ${K.cost}% ao ano, capital de ${K.ratio}% do RWA. O detalhe está em `,el("a",{href:"#tab=capital",onclick:e=>{e.preventDefault();state.tab="capital";draw();}},"Capital"),".",out.length?el("span",{role:"alert"}," Sem KVA, por falta de peso de risco: "+out.join(", ")+"."):null,gone.length?el("span",{role:"alert"}," Em "+dm(p)+", sem KVA: "+gone.join(", ")+"; a variação inclui essa diferença."):null):null,
     p&&state.book!=="*"?el("p",{class:"sub"},"A abertura por causa está em ",el("a",{href:`explain.html${location.search}#date=${state.date}&book=${state.book}&measure=${state.measure}&tab=carteira`},"explain de "+dm(state.date)),"."):null,
-    el("div",{class:"grid"},card("Evolução: "+mName(),(state.ns==="*"?bookName():state.ns)+", R$. Clique num ponto para ir à data",()=>dateLines({dates:D,at:D.indexOf(state.date),onpick:t=>{state.date=t;draw();},series:[{name:mName(),color:color(),y:D.map(t=>{const a=chosen(t);return a.length?sum(a,s=>mv(s.v)):null;})}]}),[["Data",mName()],D.map(t=>[dm(t,1),sum(chosen(t),s=>mv(s.v))])],{wide:true}),
+    el("div",{class:"grid"},card("Evolução: "+mName(),(state.ns==="*"?bookName():state.ns)+", R$. Clique num ponto para ir à data",()=>dateLines({dates:D,at:D.indexOf(state.date),onpick:t=>{state.date=t;draw();},series:[{name:mName(),color:color(),y:D.map(t=>{const a=chosen(t);return a.length&&shown(a)?sum(a,s=>mv(s.v)):null;})}]}),[["Data",mName()],D.filter(t=>shown(chosen(t))).map(t=>[dm(t,1),sum(chosen(t),s=>mv(s.v))])],{wide:true}),
       card("Quem carrega o número",mName()+" por netting set, R$",()=>bars({cats:rows.filter(r=>r.s).map(r=>r.name),series:[{name:mName(),color:color(),y:rows.filter(r=>r.s).map(r=>mv(r.s.v))}],unit:"R$",every:1,extra:i=>[["","da carteira",nf(0).format(100*mv(rows[i].s.v)/total)+"%"]]}),[["Netting set",mName()],rows.filter(r=>r.s).map(r=>[r.name,mv(r.s.v)])]),
       p?card("Quem moveu desde "+dm(p),"Variação de "+mName()+" por netting set, R$",()=>[legend([["Aumentou",css("--pos")],["Reduziu",css("--neg")]]),bars({cats:ids,series:[{name:"Variação",color:v=>css(v>0?"--pos":"--neg"),y:chg}],unit:"R$",every:1})],[["Netting set","Variação"],ids.map((x,i)=>[x,chg[i]])]):null,
       el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Netting sets"),el("p",{class:"sub"},"Clique no nome para filtrar a página. A cor compara os valores dentro da coluna"))),matrix("Netting set",rows,cols)))];
 }
 // soma das sensibilidades de um tipo/fator: por netting set ou no conjunto
-const sensOf=(s,kind,f,g)=>{let r=0;for(const k in s.sens){const[a,b,c]=k.split("|");if(a===kind&&(f==null||b===f)&&(g==null||+c===g))r+=sv4(s.sens[k]);}return r;};
+const sensOf=(s,kind,f,g)=>{let r=0;for(const k in s.sens){const[a,b,c]=k.split("|");if(a===kind&&(f==null||b===f)&&(g==null||+c===g))r+=sv5(s.sens[k]);}return r;};
 const factors=kind=>[...new Set(sets().flatMap(s=>Object.keys(s.sens)).filter(k=>k.startsWith(kind+"|")).map(k=>k.split("|")[1]))].sort();
 function sens(){
   const now=chosen(),cols=[...factors("curve").map(f=>({name:f+" +1 bp",get:r=>sum(r.s,s=>sensOf(s,"curve",f))})),...factors("future").map(f=>({name:f+" +1 bp a.a.",get:r=>sum(r.s,s=>sensOf(s,"future",f))})),...factors("spot").map(f=>({name:f+" +1%",get:r=>sum(r.s,s=>sensOf(s,"spot",f))})),
@@ -116,16 +125,16 @@ function jumpCards(now){
 }
 function estresse(){
   const now=chosen().filter(s=>Object.keys(s.stress||{}).length);if(!now.length)return oldRun();
-  const names=Object.keys(now[0].stress),K=M.map(q=>q[0]),D4=(s,n)=>K.map((k,i)=>s.stress[n][i+1]-s.v[k]),add=n=>K.map((_,i)=>sum(now,s=>D4(s,n)[i])),T=a=>a[0]-a[1]+a[2]+a[3];
+  const names=Object.keys(now[0].stress),K=M.map(q=>q[0]),D5=(s,n)=>K.map((k,i)=>(s.stress[n][i+1]||0)-(s.v[k]||0)),add=n=>K.map((_,i)=>sum(now,s=>D5(s,n)[i])),T=all5;
   const J=names.find(n=>n.startsWith("Dólar")&&n.includes("default")),jc=J?[...now].map(s=>({name:s.id,s,a:s.v.cva,b:s.stress[J][1]})).sort((x,y)=>(y.b-y.a)-(x.b-x.a)):[],hit=jc.filter(r=>Math.abs(r.b-r.a)>1);
-  const R=names.map(n=>({name:n,v:add(n),mtm:sum(now,s=>s.stress[n][0]-s.mtm)})),y=R.map(r=>sv4(r.v)),worst=[...R].sort((a,b)=>(a.mtm-T(a.v))-(b.mtm-T(b.v)))[0],top=[...R].sort((a,b)=>T(b.v)-T(a.v))[0];
+  const R=names.map(n=>({name:n,v:add(n),mtm:sum(now,s=>s.stress[n][0]-s.mtm)})),y=R.map(r=>sv5(r.v)),worst=[...R].sort((a,b)=>(a.mtm-T(a.v))-(b.mtm-T(b.v)))[0],top=[...R].sort((a,b)=>T(b.v)-T(a.v))[0];
   return[el("div",{class:"tiles"},tile("Maior alta do XVA total",signed(T(top.v)),top.name),tile("Pior resultado: MtM menos XVA",signed(worst.mtm-T(worst.v)),worst.name)),
     el("div",{class:"grid"},card("Quanto muda em cada cenário: "+mName(),"Variação contra hoje, R$",()=>[legend([["Aumenta",css("--pos")],["Reduz",css("--neg")]]),bars({w:1100,cats:names,every:1,unit:"R$",series:[{name:"Variação de "+mName(),color:v=>css(v>0?"--pos":"--neg"),y}]})],[["Cenário","Variação"],names.map((n,i)=>[n,y[i]])],{wide:true}),
-      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por medida"),el("p",{class:"sub"},"Variação contra hoje, R$. Resultado = variação do MtM menos a do XVA total, sem hedge"))),matrix("Cenário",R,[{name:"MtM",plain:1,get:r=>r.mtm},...M.map((q,i)=>({name:q[1],get:r=>r.v[i]})),{name:"XVA total",get:r=>T(r.v)},{name:"Resultado",plain:1,get:r=>r.mtm-T(r.v)}])),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por medida"),el("p",{class:"sub"},"Variação contra hoje, R$. Resultado = variação do MtM menos a do XVA total, sem hedge"))),matrix("Cenário",R,[{name:"MtM",plain:1,get:r=>r.mtm},...MV(now).map((q,i)=>({name:q[1],get:r=>r.v[i]})),{name:"XVA total",get:r=>T(r.v)},{name:"Resultado",plain:1,get:r=>r.mtm-T(r.v)}])),
       ...(now.some(s=>(s.jumps||[]).length)?jumpCards(now):[J?el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Quem sofre se o dólar subir 20% no default do cliente"),el("p",{class:"sub"},"CVA, R$, do pior para o melhor. O colateral foi chamado antes do salto: CSA não protege"))),
         hit.length?matrix("Netting set",[...hit,{name:"Total",total:true,a:sum(jc,r=>r.a),b:sum(jc,r=>r.b)}],[{name:"Rating",plain:1,get:r=>r.s?r.s.rating:null},{name:"CSA",plain:1,get:r=>r.s?(r.s.csa?"com":"sem"):null},{name:"CVA hoje",plain:1,get:r=>r.a},{name:"CVA com o salto",plain:1,get:r=>r.b},{name:"Variação",get:r=>r.b-r.a},{name:"Vezes",plain:1,get:r=>r.a>1?nf(1).format(r.b/r.a)+"×":null}]):null,
         jc.length>hit.length?el("p",{class:"sub"},`${jc.length-hit.length} netting set${jc.length-hit.length>1?"s":""} sem dólar: nada muda.`):null):null]),
-      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por netting set: "+mName()),el("p",{class:"sub"},"Variação contra hoje, R$. A cor compara os netting sets dentro de cada cenário"))),matrix("Netting set",[...now.map(s=>({name:s.id,s:[s]})),{name:"Total",s:now,total:true}],names.map(n=>({name:n,get:r=>sum(r.s,s=>sv4(D4(s,n)))}))))),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por netting set: "+mName()),el("p",{class:"sub"},"Variação contra hoje, R$. A cor compara os netting sets dentro de cada cenário"))),matrix("Netting set",[...now.map(s=>({name:s.id,s:[s]})),{name:"Total",s:now,total:true}],names.map(n=>({name:n,get:r=>sum(r.s,s=>sv5(D5(s,n)))}))))),
     el("p",{class:"note"},"Juros: choque paralelo na curva DI. Vols: relativo, em todas. O pior rating da escala fica onde está. Estresse combinado: rating um degrau pior, juros +200 bp, câmbio +20%, vols +30% e funding +50 bp."+(J?" O salto no default não está no combinado: o MtM de hoje não muda, só a perda quando o cliente quebra.":" Rodada anterior ao cenário de salto do dólar no default: refaça a rodada para vê-lo."))];
 }
 // FVA para outras curvas de FTP: soma de captação(t) x falta(t) - aplicação(t) x sobra(t), sem simular
@@ -154,11 +163,11 @@ function ftp(){
         el("button",{type:"button",style:"margin-top:10px",onclick:()=>edit(()=>{let n=1;while(FTP.some(q=>q.name==="FTP "+n))n++;FTP.push({name:"FTP "+n,kind:"forward",until,borrow:bp(base.borrow[1]),lend:bp(base.lend[1])});})},"Outra curva")),
       card("FVA por curva","Carteira ou netting set escolhido, R$",()=>bars({w:1100,cats:R.map(r=>r.name),every:1,unit:"R$",series:[{name:"FVA",color:css("--s3"),y:T}],extra:i=>[["","contra hoje",signed(T[i]-T[0])]]}),[["Curva","FCA (captar)","FBA (sobra)","FVA","Contra hoje"],R.map((r,i)=>[r.name,r.fca,r.fba,T[i],T[i]-T[0]])],{wide:true}),
       el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"FVA por netting set"),el("p",{class:"sub"},"R$. O da carteira é a soma dos netting sets"))),matrix("Netting set",[...now.map((s,i)=>({name:s.id,i})),{name:"Total",total:true}],C.map((q,k)=>({name:q.name,get:r=>r.total?T[k]:V[k][r.i][0]-V[k][r.i][1]}))))),
-    el("p",{class:"note"},"Vale quando só o FTP muda. Se mudar o mercado, os trades, o CSA ou o crédito, é preciso nova rodada.")];
+    el("p",{class:"note"},"O MVA também usa a curva de captação, e não entra nesta conta. Vale quando só o FTP muda. Se mudar o mercado, os trades, o CSA ou o crédito, é preciso nova rodada.")];
 }
 // Exposição indireta a IBOV e S&P: sensibilidade x beta do fator (tools/bolsa.py). Tudo em queda de 1%
 const BI={ibov:0,spx:1,ibov_junto:2,spx_junto:3},idxHist={};
-const idxFall=(rows,col,f=sv4)=>-sum(rows,([k,n,v])=>DATA.betas.rows[k+"|"+n][BI[col]]*f(v)),all4=v=>v[0]-v[1]+v[2]+v[3];
+const idxFall=(rows,col,f=sv5)=>-sum(rows,([k,n,v])=>DATA.betas.rows[k+"|"+n][BI[col]]*f(v));
 const CHANNEL={credit:"Crédito dos clientes",own_credit:"Nosso crédito",funding:"Funding",col_spread:"Rem. do colateral",spot:"Câmbio e ativos",curve:"Juros",future:"Commodities",curve_vol:"Vols",spot_vol:"Vols"};
 const idxName=(k,f)=>k==="credit"?"Crédito "+f:k==="own_credit"?"Nosso crédito":k==="funding"?"Funding":k==="col_spread"?"Rem. do colateral":k.endsWith("vol")?"Vol "+f:k==="future"?f+" (curva futura)":k==="curve"?"Juros "+f:f;
 function bolsa(){
@@ -170,13 +179,13 @@ function bolsa(){
   const rows=now.flatMap(s=>s.idx.rows),E=(c,r=rows)=>idxFall(r,c),usd=now[0].usd,IB=css("--s1"),SP=css("--s2");
   const keys=[...new Set(rows.map(r=>r[0]+"|"+r[1]))],of=k=>rows.filter(r=>r[0]+"|"+r[1]===k),size=k=>Math.abs(E("ibov",of(k)))+Math.abs(E("spx",of(k)));keys.sort((a,b)=>size(b)-size(a));
   const ch=[...new Set(Object.values(CHANNEL))].filter(c=>rows.some(r=>CHANNEL[r[0]]===c)),inCh=c=>rows.filter(r=>CHANNEL[r[0]]===c);
-  const hedge=(c,cur)=>{const x=100*idxFall(rows,c,all4);return Math.abs(x)<1?"nenhum":(x>0?"vender ":"comprar ")+(cur==="US$"?(usd?"US$ "+compact(Math.abs(x)/usd):"R$ "+compact(Math.abs(x))):"R$ "+compact(Math.abs(x)));};
+  const hedge=(c,cur)=>{const x=100*idxFall(rows,c,all5);return Math.abs(x)<1?"nenhum":(x>0?"vender ":"comprar ")+(cur==="US$"?(usd?"US$ "+compact(Math.abs(x)/usd):"R$ "+compact(Math.abs(x))):"R$ "+compact(Math.abs(x)));};
   const isTot=state.measure==="total",beta=x=>nf(2).format(x),fit=k=>B.rows[k],r2=x=>x==null?null:nf(0).format(100*x)+"%";
   const origins=[...new Set(keys.map(k=>fit(k)[10]))],invented=origins.some(o=>/inventad/i.test(o)),span=[...new Set(keys.map(k=>fit(k)).filter(b=>b[8]).map(b=>`${dm(b[8],1)} a ${dm(b[9],1)}, ${nf(0).format(b[7])} variações`))];
   const histBox=el("div",{},el("p",{class:"sub"},"Calculando…")),books=inBook(),key=books.join()+"|"+DATA.last;
-  const plot=H=>{const y=c=>D.map(d=>{const v=books.map(b=>(H[b]||{})[d]).filter(Boolean).flatMap(x=>Object.entries(x).filter(([id])=>state.ns==="*"||id===state.ns).map(q=>q[1]));return!v.length||v.some(x=>!x)?null:sum(v,x=>sv4(x[c]));});
+  const plot=H=>{const y=c=>D.map(d=>{const v=books.map(b=>(H[b]||{})[d]).filter(Boolean).flatMap(x=>Object.entries(x).filter(([id])=>state.ns==="*"||id===state.ns).map(q=>q[1]));return!v.length||v.some(x=>!x||state.measure==="mva"&&x[c][4]==null)?null:sum(v,x=>sv5(x[c]));});
     const a=y("ibov"),b=y("spx");histBox.replaceChildren(legend([["IBOV −1%",IB,1],["S&P −1%",SP,1]]),dateLines({dates:D,at:D.indexOf(state.date),onpick:t=>{state.date=t;draw();},series:[{name:"IBOV −1%",color:IB,y:a},{name:"S&P −1%",color:SP,y:b}]}));};
-  if(!DATA.live)plot(Object.fromEntries(books.map(b=>[b,Object.fromEntries(D.map(d=>[d,Object.fromEntries(((DATA.data[d]||{})[b]||[]).map(s=>[s.id,s.idx.error?null:Object.fromEntries(Object.keys(BI).map(c=>[c,[0,1,2,3].map(i=>idxFall(s.idx.rows,c,v=>v[i]))]))]))]))])));
+  if(!DATA.live)plot(Object.fromEntries(books.map(b=>[b,Object.fromEntries(D.map(d=>[d,Object.fromEntries(((DATA.data[d]||{})[b]||[]).map(s=>[s.id,s.idx.error?null:Object.fromEntries(Object.keys(BI).map(c=>[c,M.map((q,i)=>q[0]==="mva"&&s.v.mva==null?null:idxFall(s.idx.rows,c,v=>v[i]||0))]))]))]))])));
   else{idxHist[key]=idxHist[key]||Promise.all(books.map(async b=>{const r=await fetch(`/api/bolsa?book=${encodeURIComponent(b)}&last=${DATA.last}`),x=await r.json();if(!r.ok)throw new Error(x.error);return[b,x];})).then(Object.fromEntries);
     idxHist[key].then(plot,e=>{delete idxHist[key];histBox.replaceChildren(el("p",{class:"note",role:"alert"},"Não foi possível montar o histórico: "+e.message));});}
   return[invented?el("p",{class:"msg"},"Betas inventados, só para demonstração. Os valores não medem risco de verdade."):null,
@@ -187,12 +196,12 @@ function bolsa(){
       el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por fator: "+mName()),el("p",{class:"sub"},"Beta: quanto o fator muda quando o índice sobe 1%. Efeito: R$ se o índice cair 1%"))),matrix("Fator",[...keys.map(k=>({name:idxName(...k.split("|")),k,r:of(k)})),{name:"Total",r:rows,total:true}],[
         {name:"Unidade",plain:1,get:r=>r.k?B.units[r.k.split("|")[0]]:null},{name:"Beta IBOV",plain:1,get:r=>r.k?beta(fit(r.k)[0]):null},{name:"Efeito IBOV",get:r=>E("ibov",r.r)},{name:"Beta S&P",plain:1,get:r=>r.k?beta(fit(r.k)[1]):null},{name:"Efeito S&P",get:r=>E("spx",r.r)},{name:"Efeito dos dois",get:r=>E("ibov_junto",r.r)+E("spx_junto",r.r)},{name:"R² dos dois",plain:1,get:r=>r.k?r2(fit(r.k)[6]):null}])),
       el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por netting set: "+mName()),el("p",{class:"sub"},"R$ para queda de 1%"))),matrix("Netting set",[...now.map(s=>({name:s.id,s,r:s.idx.rows})),{name:"Total",r:rows,total:true}],[{name:"Rating",plain:1,get:r=>r.s?r.s.rating:null},{name:"IBOV −1%",get:r=>E("ibov",r.r)},{name:"S&P −1%",get:r=>E("spx",r.r)},{name:"Os dois −1%",get:r=>E("ibov_junto",r.r)+E("spx_junto",r.r)}])),
-      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por medida"),el("p",{class:"sub"},"R$ para queda de 1%. Total = CVA − DVA + FVA + ColVA"))),matrix("Medida",[...M.map((q,i)=>({name:q[1],f:v=>v[i]})),{name:"Total",f:all4,total:true}],[{name:"IBOV −1%",get:r=>idxFall(rows,"ibov",r.f)},{name:"S&P −1%",get:r=>idxFall(rows,"spx",r.f)},{name:"Os dois −1%",get:r=>idxFall(rows,"ibov_junto",r.f)+idxFall(rows,"spx_junto",r.f)}])),
+      el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"Por medida"),el("p",{class:"sub"},"R$ para queda de 1%. Total = CVA − DVA + FVA + ColVA + MVA"))),matrix("Medida",[...MV(now).map((q,i)=>({name:q[1],f:v=>v[i]})),{name:"Total",f:all5,total:true}],[{name:"IBOV −1%",get:r=>idxFall(rows,"ibov",r.f)},{name:"S&P −1%",get:r=>idxFall(rows,"spx",r.f)},{name:"Os dois −1%",get:r=>idxFall(rows,"ibov_junto",r.f)+idxFall(rows,"spx_junto",r.f)}])),
       el("section",{class:"card wide"},el("div",{class:"head"},el("div",{},el("h2",{},"No tempo: "+mName()),el("p",{class:"sub"},"R$ para queda de 1%, com os betas de hoje em todas as datas. Clique num ponto para ir à data"))),histBox)),
     el("p",{class:"note"},"É uma estimativa: supõe que os fatores andem com a bolsa como no período dos betas e que o XVA responda em linha reta. Serve para variações pequenas; não multiplique para uma queda de 20%. IBOV e S&P andam juntos, por isso os dois primeiros números não se somam. "+(span.length?"Período: "+span.join("; ")+". ":"")+"Origem dos betas: "+origins.join("; ")+".")];
 }
 function tempo(){
-  const Q=chosen().flatMap(s=>(s.prof||[]).map(p=>({t:p[0],e:p[1],x:sv4(p.slice(2))})));if(!Q.length)return oldRun();
+  const Q=chosen().flatMap(s=>(s.prof||[]).map(p=>({t:p[0],e:p[1],x:sv5(p.slice(2))})));if(!Q.length)return oldRun();
   const end=Math.max(...Q.map(q=>q.e)),total=sum(Q,q=>q.x),Y=Array.from({length:Math.ceil(end-1e-6)},(_,i)=>i),by=Y.map(i=>sum(Q.filter(q=>Math.floor(q.t+1e-6)===i),q=>q.x)),name=i=>`ano ${i+1}`;
   const grid=[];for(let k=0;k/12<end+1e-6;k++)grid.push(k/12);if(grid.at(-1)<end-1e-6)grid.push(end);const rest=grid.map(t=>sum(Q.filter(q=>q.t>t-1e-6),q=>q.x)),half=grid[rest.findIndex(r=>Math.abs(r)<=Math.abs(total)/2)];
   return[el("div",{class:"tiles"},tile(mName()+" de hoje",compact(total),"",true),tile("Vem do próximo ano",compact(by[0]),total?nf(0).format(100*by[0]/total)+"% do total":""),tile("Metade já terá passado em",half==null?"–":yr(half))),
@@ -232,7 +241,7 @@ function draw(){
   const t=tabs.find(q=>q[0]===state.tab)||tabs[0];save();
   document.getElementById("title").textContent=bookName();document.getElementById("subtitle").textContent=`XVA e sensibilidades em ${dm(state.date,1)} · ${sets().length} netting sets`+(state.ns==="*"?"":` · só ${state.ns}`);
   document.getElementById("nav").replaceChildren(...tabs.map(q=>el("button",{type:"button",role:"tab","aria-selected":String(q===t),onclick:()=>{state.tab=q[0];draw();}},q[1])));reveal(document.querySelector("#nav [aria-selected=true]"));
-  document.getElementById("main").replaceChildren(filterBar(periodSelect(DATA.live,DATA.last),select("Data","date",[...D].reverse().map(d=>[d,dm(d,1)])),select("Carteira","book",[...DATA.books.map(b=>[b,b]),["*","Todas"]]),select("Medida","measure",[["total","Total (CVA − DVA + FVA + ColVA)"],...M.map(q=>[q[0],q[1]])]),select("Netting set","ns",[["*","Todos"],...[...new Set([...sets().map(s=>s.id),...(state.ns==="*"?[]:[state.ns])])].map(s=>[s,s])])),...t[2]().filter(Boolean));
+  document.getElementById("main").replaceChildren(filterBar(periodSelect(DATA.live,DATA.last),select("Data","date",[...D].reverse().map(d=>[d,dm(d,1)])),select("Carteira","book",[...DATA.books.map(b=>[b,b]),["*","Todas"]]),select("Medida","measure",[["total","Total (CVA − DVA + FVA + ColVA + MVA)"],...M.map(q=>[q[0],q[1]])]),select("Netting set","ns",[["*","Todos"],...[...new Set([...sets().map(s=>s.id),...(state.ns==="*"?[]:[state.ns])])].map(s=>[s,s])])),...(!shown(sets())&&["geral","sens","estresse","bolsa","tempo"].includes(t[0])?[el("p",{class:"note"},"Esta data foi gravada antes do MVA. Escolha outra medida ou uma data mais nova, ou rode o cálculo dela de novo.")]:t[2]()).filter(Boolean));
 }
 draw();
 addEventListener("hashchange",()=>{fromHash();draw();});  // o menu leva a uma aba desta mesma tela

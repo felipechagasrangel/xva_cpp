@@ -161,7 +161,7 @@ O CSA zera a perda de hoje sem o salto, e quase não ajuda com ele.
 
 **No CDS, a perda de hoje é uma média.** A referência pode quebrar junto com o cliente. A conta pesa os dois casos pela chance de cada um ([cds.md](cds.md)).
 
-**Para replicar no trabalho.** A perda de hoje é a mais barata: reavalie a carteira uma vez com o dólar multiplicado por $1+J$ e subtraia o colateral. Não pede Monte Carlo. A escada pede uma simulação por salto, só para quem tem dólar, com os **mesmos sorteios**. Sem isso, a diferença entre dois saltos vira ruído.
+**Para replicar em outro sistema.** A perda de hoje é a mais barata: reavalie a carteira uma vez com o dólar multiplicado por $1+J$ e subtraia o colateral. Não pede Monte Carlo. A escada pede uma simulação por salto, só para quem tem dólar, com os **mesmos sorteios**. Sem isso, a diferença entre dois saltos vira ruído.
 
 ## 9. O que não cobre
 

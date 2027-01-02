@@ -87,9 +87,9 @@ err, out = load()
 check(err is None and " 0 datas carregadas" in out and dump() == before, "repetir a carga nao muda nada")
 
 lv = xva_db.levels(st, D[2], "CARTEIRA_1")
-want = sum(v["cva"] - v["dva"] + v["fva"] + v["colva"] for v in lv.values())
+want = sum(v["cva"] - v["dva"] + v["fva"] + v["colva"] + v["mva"] for v in lv.values())
 got = ask("SELECT sum(total) FROM xva WHERE date = ? AND portfolio = 'CARTEIRA_1'", D[2])[0][0]
-check(abs(got - want) < 1e-6 * abs(want), "visao xva: total = CVA - DVA + FVA + ColVA, sem contar FCA e FBA de novo")
+check(abs(got - want) < 1e-6 * abs(want), "visao xva: total = CVA - DVA + FVA + ColVA + MVA, sem contar FCA e FBA de novo")
 a, p, s = ask("SELECT sum(actual), sum(predicted), sum(slippage) FROM slippage WHERE effect = 'delta'")[0]
 ex = [r for d in D[1:] for b in st.parts[d] for r in st.read("explain", d, b) if r["effect"] == "delta"]
 sign = lambda r: -1 if r["measure"] == "dva" else 1
@@ -179,8 +179,39 @@ check(err is None and "sem CARTEIRA_2" in out, "carteira que ainda nao terminou:
 move(tmp / "run.csv", run)
 load()
 
+def old_run(d, b, schema):
+    """a rodada como era gravada antes do MVA: sem as linhas nem a coluna dele"""
+    rows = lambda x: "".join(l + "\n" for l in x.replace("\r", "").strip().split("\n") if ",mva," not in l)
+    column = lambda x: "".join(l.rsplit(",", 1)[0] + "\n" for l in x.replace("\r", "").strip().split("\n"))
+    plan = {"measures": rows, "explain": rows, "explain_files": rows, "sensitivities": column, "xva_profile": column, "stress": column, "runs": lambda x: re.sub(r"\n9,", f"\n{schema},", x)}
+    return [edit(t, d, fn, b) for t, fn in plan.items() if (store / t / f"date={d}" / f"{b}.csv").exists()]
+
+
+# ---- rodadas de antes e de depois do MVA, juntas
+undo = [u for d in D[:3] for b in st.parts[d] for u in old_run(d, b, 8)]
+err, _ = load()
+check(err is None, f"tres rodadas sem MVA e duas com: a carga aceita {err or ''}")
+v = dict(ask("SELECT date, count(mva) FROM xva GROUP BY date"))
+n = dict(ask("SELECT date, count(*) FROM xva GROUP BY date"))
+check([v[d] for d in D] == [0, 0, 0, n[D[3]], n[D[4]]] and ask("SELECT count(mva) FROM sensitivities WHERE date = ?", D[0]) == [(0,)], "no banco, rodada antiga fica com o MVA vazio, e nao zero")
+with contextlib.redirect_stdout(io.StringIO()):
+    page, ex = xd.build_portfolio(xva_db.Store(store)), xd.build_explain(xva_db.Store(store), check=True)["data"]
+mva = lambda d: [s["v"].get("mva") for s in page["data"][d]["CARTEIRA_1"]]
+check(set(mva(D[2])) == {None} and max(mva(D[3])) > 0, "nas telas tambem")
+b = ex[D[3]]["books"]["CARTEIRA_1"]
+gap = lambda s: abs(b["prev"][s][4] + sum(r[3][4] for r in b["rows"] if r[0] == s) - b["now"][s][4])
+check(all(gap(s) < 1 for s in b["prev"]) and ex[D[2]]["books"]["CARTEIRA_1"]["rows"][0][3][4] is None, "no dia da mudanca, o explain do MVA fecha com o D-1 que ele mesmo refez")
+for u in undo:
+    u()
+load()
+check(rest(dump()) == rest(before), "e as rodadas com MVA voltam")
+undo = [edit("measures", D[4], lambda x: "".join(l + "\n" for l in x.replace("\r", "").strip().split("\n") if ",mva," not in l))]
+err, _ = load()
+check(err is not None and "medida mva falta" in err, "rodada nova sem o MVA recusada")
+undo[0]()
+
 # ---- rodada do schema 5: sem theta, com market, pd e hedges na data e no prazo de D-1
-undo = []
+undo = [u for d in D for b in st.parts[d] for u in old_run(d, b, 5)]
 for a, d in zip(D, D[1:]):
     m0, m1 = xva_db.market_levels(st, a), xva_db.market_levels(st, d)
     for b in st.parts[d]:
@@ -194,13 +225,13 @@ for a, d in zip(D, D[1:]):
         def strip(x, h=h):
             head, *rows = [l.rstrip("\r").split(",") for l in x.strip().split("\n")]
             return "\n".join(",".join(r) for r in [head[:-1], *([*r[:7], repr(h.get((r[0], r[1], True), 0.0)), repr(h.get((r[0], r[1], False), 0.0)), *r[9:11]] for r in rows)]) + "\n"
-        undo += [edit("explain_files", d, strip, b), edit("runs", d, lambda x: re.sub(r"\n8,", "\n5,", x), b)]
+        undo.append(edit("explain_files", d, strip, b))
 err, _ = load()
 o = ask("SELECT count(*), count(explain_theta), max(abs(explain_market - (market - f.standard_prev))) FROM explain_terms JOIN explain_files f USING (date, portfolio, netting_set, measure)")[0]
 with contextlib.redirect_stdout(io.StringIO()):
     page = xd.build_explain(xva_db.Store(store), check=True)["data"][D[4]]["books"]["CARTEIRA_1"]["files"]
 check(err is None and o[0] > 0 and o[1:] == (0, 0.0) and all(r[-1] is None for r in page), f"rodada do schema 5: continua valendo, sem theta e com a regra antiga {err or ''}")
-for u in undo:
+for u in reversed(undo):
     u()
 load()
 check(rest(dump()) == rest(before), "rodadas novas de volta: o mesmo banco de antes")
@@ -208,10 +239,10 @@ check(rest(dump()) == rest(before), "rodadas novas de volta: o mesmo banco de an
 # ---- rodada do schema 6: sem a escada do salto do dolar no default nem o capital
 for k in ("default_jumps", "capital"):
     move(store / k, tmp / k)
-undo = [edit("runs", d, lambda x: re.sub(r"\n8,", "\n6,", x), b) for d in D for b in st.parts[d]]
+undo = [u for d in D for b in st.parts[d] for u in old_run(d, b, 6)]
 err, _ = load()
 check(err is None and xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]["jumps"] == [] and xd.build_portfolio(xva_db.Store(store), full=False)["data"][D[4]]["CARTEIRA_1"][0]["cap"] is None, f"rodada do schema 6: continua valendo, sem a escada do salto nem o capital {err or ''}")
-for u in undo:
+for u in reversed(undo):
     u()
 for k in ("default_jumps", "capital"):
     move(tmp / k, store / k)
@@ -223,11 +254,12 @@ for t in xva_db.VIEW_TABLES:
     move(store / t, tmp / t)
 err, _ = load()
 check(err is not None and "falta" in err, "rodada nova sem os fluxos recusada")
-undo = [edit("runs", d, lambda x: re.sub(r"\n8,(.*),\w*,\w*\n", r"\n1,\1\n", x.replace(",va_vols,pfe_vols", "")), b) for d in D for b in xva_db.Store(store).parts[d]]
+undo = [u for d in D for b in st.parts[d] for u in old_run(d, b, 1)]
+undo += [edit("runs", d, lambda x: re.sub(r"\n1,(.*),\w*,\w*\n", r"\n1,\1\n", x.replace(",va_vols,pfe_vols", "")), b) for d in D for b in st.parts[d]]
 err, out = load()
 x = xd.details(xva_db.Store(store), D[4], "CARTEIRA_1")[ns]
 check(err is None and x["vols"] == ["", ""] and ask("SELECT count(*) FROM cashflows")[0][0] == 0 and x["flows"] == [] and x["limit"] is None, "rodada antiga continua valendo, sem as visoes novas")
-for u in undo:
+for u in reversed(undo):
     u()
 for t in xva_db.VIEW_TABLES:
     move(tmp / t, store / t)
@@ -357,6 +389,8 @@ with closing(sqlite3.connect(path)) as con:
     con.execute("ALTER TABLE quotes DROP COLUMN client_fx_jump")
     for col in xva_db.VOLS:
         con.execute(f"ALTER TABLE runs DROP COLUMN {col}")
+    con.execute("DROP VIEW xva")
+    con.execute("ALTER TABLE sensitivities DROP COLUMN mva")
     for t in xva_db.VIEW_TABLES:
         con.execute(f"DROP TABLE {t}")
     con.execute("PRAGMA user_version = 1")
@@ -422,6 +456,16 @@ with closing(sqlite3.connect(path)) as con:
         w.execute("COMMIT")
     check("theta" in con.execute("SELECT sql FROM sqlite_master WHERE name = 'explain_files'").fetchone()[0], "e explain_files ganha a coluna theta")
     check(count() == before and "hedge_spot AS slippage" in con.execute("SELECT sql FROM sqlite_master WHERE name = 'explain_terms'").fetchone()[0], "banco da versao 9 atualizado: slippage com o hedge de cambio")
+
+    con.execute("DROP VIEW xva")
+    for t in ("sensitivities", "xva_profile", "stress"):
+        con.execute(f"ALTER TABLE {t} DROP COLUMN mva")
+    con.execute("CREATE VIEW xva AS SELECT date, 0 AS total FROM measures")
+    con.execute("PRAGMA user_version = 18")
+    con.commit()
+    with closing(xva_db.connect(path, write=True)) as w:
+        w.execute("COMMIT")
+    check(count() == before and con.execute("SELECT count(*), count(mva) FROM sensitivities").fetchone()[1] == 0 and "mva" in con.execute("SELECT sql FROM sqlite_master WHERE name = 'xva'").fetchone()[0], "banco da versao 18 atualizado: MVA vazio nas rodadas que ja estavam la")
 
 print(f"\n{failures} FALHA(S)" if failures else "\nTUDO OK")
 sys.exit(failures != 0)

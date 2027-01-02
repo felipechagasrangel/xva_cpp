@@ -19,9 +19,10 @@ Sai um arquivo por netting set em `out/auditoria`. Sem `--date`, usa a última d
 | Precos | valor V do netting set, cenário × data | número |
 | Descontos | fator D, cenário × data | número |
 | Sobrevivencia | sobrevivência e default por período, do cliente e nossa | fórmula |
-| Conta | EPE, ENE, a captar, sobra e a parcela de CVA, DVA, FVA e ColVA de cada período | fórmula |
+| Conta | EPE, ENE, a captar, sobra e a parcela de CVA, DVA, FVA, ColVA e MVA de cada período | fórmula |
 | Resultado | a soma, o oficial gravado na noite, a diferença e o erro padrão | fórmula |
 | Colateral | saldo C do CSA, cenário × data (uma aba por CSA; não existe sem CSA) | número |
+| Margem | a [margem inicial](../conceitos/mva.md) média de cada período, em reais de hoje (só se houver). O perfil original está em Dados | número |
 | Fluxos | cada pagamento futuro, por trade, em valor esperado e presente. A soma tem de dar o preço de hoje | fórmula nas somas |
 | Dados | origem da vol e da taxa de moedas sem curva própria, curvas de default e de FTP, LGD, termos do CSA, trades, commodities, fixings já conhecidos e smile | número, e fórmula em commodities, fixings e smile |
 

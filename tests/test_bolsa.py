@@ -64,7 +64,7 @@ for b in st.parts[last]:
         key = kind, rating[r["netting_set"]] if kind == "credit" else r["factor"]
         unit = vol[r["factor"], r["bucket"]] * 1e4 / 100 if kind == "curve_vol" else 1.0  # 1% da vol, em bp de vol
         for c in bolsa.BETAS:
-            want[r["netting_set"], c] -= float(raw[key][c]) * unit * (float(r["cva"]) - float(r["dva"]) + float(r["fva"]) + float(r["colva"]))
+            want[r["netting_set"], c] -= float(raw[key][c]) * unit * (float(r["cva"]) - float(r["dva"]) + float(r["fva"]) + float(r["colva"]) + float(r["mva"]))
     page = xd.details(st, last, b, betas=betas)
     for (s, c), x in want.items():
         got = bolsa.total(bolsa.fall(page[s]["idx"]["rows"], betas)[c])
@@ -74,9 +74,9 @@ check(seen >= 40 and worst < 1e-4, f"{seen} exposicoes iguais as refeitas dos CS
 b = st.parts[last][0]
 hist = xd.index_history(st, b, betas)
 page = xd.details(st, last, b, betas=betas)
-check(list(hist) == st.dates and all(close(hist[last][s]["ibov"][i], bolsa.fall(p["idx"]["rows"], betas)["ibov"][i], 1e-4) for s, p in page.items() for i in range(4)), "o historico termina no numero do dia")
+check(list(hist) == st.dates and all(close(hist[last][s]["ibov"][i], bolsa.fall(p["idx"]["rows"], betas)["ibov"][i], 1e-4) for s, p in page.items() for i in range(5)), "o historico termina no numero do dia")
 toy = {("spot", "X"): dict.fromkeys(bolsa.BETAS, -0.3), ("credit", "BB"): dict.fromkeys(bolsa.BETAS, -6.0), ("curve", "Y"): dict.fromkeys(bolsa.BETAS, -3.0)}
-r = bolsa.exposure({"spot|X|0": [8000, 0, 0, 0], "credit|cp|0": [1500, 0, 0, 0], "credit|cp|1": [500, 0, 0, 0], "curve|Y|2": [-1000, 0, 0, 0]}, "BB", toy)["rows"]
+r = bolsa.exposure({"spot|X|0": [8000, 0, 0, 0, 0], "credit|cp|0": [1500, 0, 0, 0, 0], "credit|cp|1": [500, 0, 0, 0, 0], "curve|Y|2": [-1000, 0, 0, 0, 0]}, "BB", toy)["rows"]
 check(close(bolsa.fall(r, toy)["ibov"][0], 11400, 1e-12), "exemplo do documento: 12.000 + 2.400 - 3.000 = 11.400")
 
 # ---- o que falta ou esta errado nao vira zero -------------------------------------------

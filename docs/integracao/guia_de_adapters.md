@@ -66,7 +66,7 @@ Cada etapa só começa quando a anterior fecha:
 | 3. MtM dos trades | `--so-mtm` | lado, strike, fixing |
 | 4. MtM dos netting sets | sem opção | nenhum trade faltando |
 | 5. EPE, ENE e PFE | sem opção | vols, correlações, CSA |
-| 6. CVA, DVA, FVA, ColVA | sem opção | crédito, LGD, funding |
+| 6. CVA, DVA, FVA, ColVA e, se houver, MVA | sem opção | crédito, LGD, funding, margem inicial |
 
 O MtM vem primeiro porque não tem ruído de Monte Carlo: a diferença é toda de dado ou convenção. Comparar VAs com MtM errado é perder tempo.
 
